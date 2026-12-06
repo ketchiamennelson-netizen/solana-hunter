@@ -1,0 +1,41 @@
+{
+  "name": "solana-100x-hunter",
+  "version": "1.0.0",
+  "description": "AI-powered Solana memecoin discovery & research system (alerts only, no trading)",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/index.js all",
+    "start:worker": "node dist/src/index.js worker",
+    "start:bot": "node dist/src/index.js bot",
+    "start:dashboard": "node dist/src/index.js dashboard",
+    "dev": "tsx src/index.ts all",
+    "migrate": "tsx src/db/migrate.ts",
+    "migrate:prod": "node dist/src/db/migrate.js",
+    "scan:once": "tsx scripts/scan-once.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "bullmq": "^6.7.13",
+    "dotenv": "^18.0.10",
+    "grammy": "^1.48.0",
+    "ioredis": "^6.1.1",
+    "pg": "^8.23.1",
+    "pino": "^10.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "pino-pretty": "^13.2.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,28 @@
+# Render Blueprint: New > Blueprint > point at this repo. Then fill the "sync: false" secrets in the dashboard.
+services:
+  - type: worker
+    name: solana-100x-hunter
+    runtime: docker
+    plan: starter
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: hunter-db, property: connectionString }
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: hunter-redis, property: connectionString }
+      - { key: TELEGRAM_BOT_TOKEN, sync: false }
+      - { key: TELEGRAM_ALLOWED_USER_ID, sync: false }
+      - { key: TELEGRAM_ALERT_CHAT_ID, sync: false }
+      - { key: HELIUS_API_KEY, sync: false }
+      - { key: BIRDEYE_API_KEY, sync: false }
+      - { key: X_BEARER_TOKEN, sync: false }
+      - { key: ANTHROPIC_API_KEY, sync: false }
+      - { key: DASHBOARD_TOKEN, generateValue: true }
+  - type: keyvalue
+    name: hunter-redis
+    plan: starter
+    maxmemoryPolicy: noeviction   # required by BullMQ
+    ipAllowList: []
+databases:
+  - name: hunter-db
+    plan: basic-256mb
+    databaseName: hunter
