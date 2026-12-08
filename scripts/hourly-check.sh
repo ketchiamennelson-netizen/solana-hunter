@@ -32,10 +32,11 @@ text = open(log, encoding='utf-8', errors='replace').read()
 seen = re.search(r'^Discovery: .*$', text, re.M)
 blocks = re.split(r'^={80}$', text, flags=re.M)[1:]
 already = set(sent.read_text().split())
-rows, new = [], 0
+rows, new, early_new = [], 0, 0
+EARLY_MIN, EARLY_MAX_AGE = 60, 12.0
 for b in blocks:
     b = '\n'.join(l for l in b.splitlines() if not l.startswith('{"level"')).strip()
-    sc = re.search(r'OPPORTUNITY SCORE: (\d+)/100', b); mint = re.search(r'MINT ADDRESS: (\S+)', b)
+    sc = re.search(r'OPPORTUNITY SCORE: (\d+)/100.*', b); mint = re.search(r'MINT ADDRESS: (\S+)', b)
     tick = re.search(r'TICKER: (.*)', b); sec = re.search(r'SECURITY CLASSIFICATION: \S+ (\w+)', b)
     verdict = re.search(r'FINAL VERDICT: (.*)', b)
     if not (sc and mint): continue
@@ -45,7 +46,21 @@ for b in blocks:
         (out / f'{mint.group(1)}.txt').write_text(b + '\n')
         with sent.open('a') as f: f.write(mint.group(1) + '\n')
         new += 1
+        continue
+    # EARLY NARRATIVE WATCH: young coin, early-stage narrative, all security checks PASS,
+    # score in the 60+ band (never a REJECT-classified score), not from a mass launcher.
+    age = re.search(r'LAUNCH TIME: .*\(([\d.]+)h ago\)', b)
+    stage = re.search(r'NARRATIVE STAGE: (BRAND NEW|EARLY EMERGING|GAINING MOMENTUM)', b)
+    launches = re.search(r'creator has launched (\d+) tokens', b)
+    early = (s >= EARLY_MIN and sec and sec.group(1) == 'PASS' and 'REJECT' not in sc.group(0)
+             and age and float(age.group(1)) <= EARLY_MAX_AGE and stage
+             and not (launches and int(launches.group(1)) >= 50))
+    key = 'early:' + mint.group(1)
+    if early and key not in already and mint.group(1) not in already:
+        (out / f'early-{mint.group(1)}.txt').write_text(b + '\n')
+        with sent.open('a') as f: f.write(key + '\n')
+        early_new += 1
 rows.sort(reverse=True)
 top = ', '.join(f'{t} {s}' for s, t in rows[:5]) or 'none'
-print(f"exit={code} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new}")
+print(f"exit={code} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | EARLY WATCH={early_new}")
 PY
