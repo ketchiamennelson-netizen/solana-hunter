@@ -5,3 +5,6 @@ dist/
 !.env.example
 *.log
 backups/
+alerts-to-send/
+sent-alerts.txt
+last-scan.txt
