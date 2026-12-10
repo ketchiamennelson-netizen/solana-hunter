@@ -32,11 +32,37 @@ text = open(log, encoding='utf-8', errors='replace').read()
 seen = re.search(r'^Discovery: .*$', text, re.M)
 blocks = re.split(r'^={80}$', text, flags=re.M)[1:]
 already = set(sent.read_text().split())
-rows, new, early_new, mom_new = [], 0, 0, 0
+
+import json, time, urllib.request, urllib.parse, datetime
+def norm(x): return re.sub(r'[^a-z0-9]', '', (x or '').lower())
+def originality(name, sym, mint, launch_ms):
+    """Earlier tokens (any chain) with the same name or ticker, from DexScreener search.
+    Returns (prior, later, ok). ok=False means the check failed: UNKNOWN, never treated as original."""
+    pairs = []
+    for q in {name, sym}:
+        if not q: continue
+        try:
+            r = urllib.request.Request('https://api.dexscreener.com/latest/dex/search?q=' + urllib.parse.quote(q),
+                                       headers={'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json'})
+            pairs += json.load(urllib.request.urlopen(r, timeout=20)).get('pairs') or []
+        except Exception:
+            return None, None, False
+        time.sleep(0.3)
+    first = {}
+    for x in pairs:
+        bt = x.get('baseToken') or {}; addr = bt.get('address'); ts = x.get('pairCreatedAt')
+        if not addr or addr == mint or not ts: continue
+        if norm(bt.get('symbol')) != norm(sym) and norm(bt.get('name')) != norm(name): continue
+        first[addr] = min(ts, first.get(addr, ts))
+    prior = sum(1 for t in first.values() if t < launch_ms - 60_000)
+    return prior, len(first) - prior, True
+rows, new, early_new, mom_new, fresh_new = [], 0, 0, 0, 0
+fresh_best = []
 def money(x):
     m = re.match(r'\$([\d.]+)([KMB]?)', x or '')
     return float(m.group(1)) * {'':1,'K':1e3,'M':1e6,'B':1e9}[m.group(2)] if m else 0.0
 EARLY_MIN, EARLY_MAX_AGE = 60, 12.0
+FRESH_MIN = int(__import__('os').environ.get('FRESH_MIN', '50'))
 for b in blocks:
     b = '\n'.join(l for l in b.splitlines() if not l.startswith('{"level"')).strip()
     sc = re.search(r'OPPORTUNITY SCORE: (\d+)/100.*', b); mint = re.search(r'MINT ADDRESS: (\S+)', b)
@@ -44,6 +70,17 @@ for b in blocks:
     verdict = re.search(r'FINAL VERDICT: (.*)', b)
     if not (sc and mint): continue
     s = int(sc.group(1)); rows.append((s, tick.group(1).strip() if tick else '?'))
+    name = re.search(r'TOKEN NAME: (.*)', b); lt = re.search(r'LAUNCH TIME: \S+ (\d{4}-\d\d-\d\d \d\d:\d\d) UTC \(([\d.]+)h ago\)', b)
+    prior = later = None; orig_ok = False
+    if name and tick and lt:
+        launch_ms = datetime.datetime.strptime(lt.group(1), '%Y-%m-%d %H:%M').replace(tzinfo=datetime.timezone.utc).timestamp() * 1000
+        prior, later, orig_ok = originality(name.group(1).strip(), tick.group(1).strip(), mint.group(1), launch_ms)
+    if not orig_ok:
+        b += '\n\nORIGINALITY: ❔ UNKNOWN (DexScreener name/ticker search unavailable)'
+    elif prior == 0:
+        b += f'\n\nORIGINALITY: 💡 No earlier token with this name or ticker found on DexScreener (any chain). Copies launched after it: {later}{"+" if later >= 29 else ""}. (Search shows max 30 results; this is not proof the idea was never done.)'
+    else:
+        b += f'\n\nORIGINALITY: {prior}{"+" if prior >= 29 else ""} earlier token(s) with the same name or ticker on DexScreener (any chain) — not a new idea.'
     ok = s >= min_score and sec and sec.group(1) != 'REJECT' and verdict and 'AVOID' not in verdict.group(1)
     if ok and mint.group(1) not in already:
         (out / f'{mint.group(1)}.txt').write_text(b + '\n')
@@ -73,6 +110,19 @@ for b in blocks:
     mom = (sec and sec.group(1) == 'PASS' and hold and float(hold.group(1)) >= 30
            and price and float(price.group(1)) >= 30 and vol and money(vol.group(1)) >= 100e3
            and liq and money(liq.group(1)) >= 30e3)
+    # NEW NARRATIVE CALL: an idea not seen before (no earlier same name/ticker on DexScreener),
+    # young, narrative not crowded, all security checks PASS. A watch call, not a buy signal.
+    crowded = re.search(r'NARRATIVE STAGE: (OVERCROWDED|MAINSTREAM ATTENTION|LOSING MOMENTUM)', b)
+    serial = launches and 50 <= int(launches.group(1)) < 100_000
+    fresh = (orig_ok and prior == 0 and sec and sec.group(1) == 'PASS' and s >= FRESH_MIN
+             and lt and float(lt.group(2)) <= 24 and not crowded and not serial)
+    if orig_ok and prior == 0: fresh_best.append(f"{tick.group(1).strip()} {s}")
+    fkey = 'fresh:' + mint.group(1)
+    if fresh and fkey not in already and mint.group(1) not in already:
+        (out / f'fresh-{mint.group(1)}.txt').write_text(b + '\n')
+        with sent.open('a') as f: f.write(fkey + '\n')
+        fresh_new += 1
+        continue
     mkey = 'momentum:' + mint.group(1)
     if mom and mkey not in already and mint.group(1) not in already:
         (out / f'momentum-{mint.group(1)}.txt').write_text(b + '\n')
@@ -80,5 +130,5 @@ for b in blocks:
         mom_new += 1
 rows.sort(reverse=True)
 top = ', '.join(f'{t} {s}' for s, t in rows[:5]) or 'none'
-print(f"exit={code} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | EARLY WATCH={early_new} | MOMENTUM={mom_new}")
+print(f"exit={code} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | EARLY WATCH={early_new} | MOMENTUM={mom_new} | NEW NARRATIVE={fresh_new} | original ideas seen: {', '.join(fresh_best) or 'none'}")
 PY
