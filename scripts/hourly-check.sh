@@ -32,7 +32,10 @@ text = open(log, encoding='utf-8', errors='replace').read()
 seen = re.search(r'^Discovery: .*$', text, re.M)
 blocks = re.split(r'^={80}$', text, flags=re.M)[1:]
 already = set(sent.read_text().split())
-rows, new, early_new = [], 0, 0
+rows, new, early_new, mom_new = [], 0, 0, 0
+def money(x):
+    m = re.match(r'\$([\d.]+)([KMB]?)', x or '')
+    return float(m.group(1)) * {'':1,'K':1e3,'M':1e6,'B':1e9}[m.group(2)] if m else 0.0
 EARLY_MIN, EARLY_MAX_AGE = 60, 12.0
 for b in blocks:
     b = '\n'.join(l for l in b.splitlines() if not l.startswith('{"level"')).strip()
@@ -60,7 +63,22 @@ for b in blocks:
         (out / f'early-{mint.group(1)}.txt').write_text(b + '\n')
         with sent.open('a') as f: f.write(key + '\n')
         early_new += 1
+        continue
+    # MOMENTUM WATCH: a coin exploding right now regardless of score. Security must be PASS.
+    # Not a buy signal; sent once per coin.
+    hold = re.search(r'holders \+([\d.]+)% in 1h', b)
+    price = re.search(r'price \+([\d.]+)% 1h', b)
+    vol = re.search(r'1H VOLUME: \S+ (\$[\d.]+[KMB]?)', b)
+    liq = re.search(r'^LIQUIDITY: \S+ (\$[\d.]+[KMB]?)', b, re.M)
+    mom = (sec and sec.group(1) == 'PASS' and hold and float(hold.group(1)) >= 30
+           and price and float(price.group(1)) >= 30 and vol and money(vol.group(1)) >= 100e3
+           and liq and money(liq.group(1)) >= 30e3)
+    mkey = 'momentum:' + mint.group(1)
+    if mom and mkey not in already and mint.group(1) not in already:
+        (out / f'momentum-{mint.group(1)}.txt').write_text(b + '\n')
+        with sent.open('a') as f: f.write(mkey + '\n')
+        mom_new += 1
 rows.sort(reverse=True)
 top = ', '.join(f'{t} {s}' for s, t in rows[:5]) or 'none'
-print(f"exit={code} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | EARLY WATCH={early_new}")
+print(f"exit={code} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | EARLY WATCH={early_new} | MOMENTUM={mom_new}")
 PY
