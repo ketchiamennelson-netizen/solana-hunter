@@ -109,7 +109,9 @@ for b in blocks:
     liq = re.search(r'^LIQUIDITY: \S+ (\$[\d.]+[KMB]?)', b, re.M)
     mom = (sec and sec.group(1) == 'PASS' and hold and float(hold.group(1)) >= 30
            and price and float(price.group(1)) >= 30 and vol and money(vol.group(1)) >= 100e3
-           and liq and money(liq.group(1)) >= 30e3)
+           and liq and money(liq.group(1)) >= 30e3
+           # Never for a serial launcher (50+ tokens; 100k+ is treated as a shared launchpad address).
+           and not (launches and 50 <= int(launches.group(1)) < 100_000))
     # NEW NARRATIVE CALL: an idea not seen before (no earlier same name/ticker on DexScreener),
     # young, narrative not crowded, all security checks PASS. A watch call, not a buy signal.
     crowded = re.search(r'NARRATIVE STAGE: (OVERCROWDED|MAINSTREAM ATTENTION|LOSING MOMENTUM)', b)
