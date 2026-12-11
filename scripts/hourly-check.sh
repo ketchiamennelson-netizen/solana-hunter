@@ -59,6 +59,36 @@ def originality(name, sym, mint, launch_ms):
     earlier_sol = [(mc[a], a) for a in mc if first[a] < launch_ms - 60_000]
     leader = max(earlier_sol) if earlier_sol else None
     return prior, len(first) - prior, True, leader
+
+import html as _html
+def about(mint):
+    """What the project says it is, from its own links (Jupiter token data + its website's description).
+    Project-supplied and unverified; empty fields are reported as not found, never guessed."""
+    lines = []
+    try:
+        r = urllib.request.Request('https://lite-api.jup.ag/tokens/v2/search?query=' + mint, headers={'User-Agent': 'Mozilla/5.0'})
+        t = next((x for x in json.load(urllib.request.urlopen(r, timeout=20)) if x.get('id') == mint), {})
+    except Exception:
+        return '\n\nABOUT: ❔ project info unavailable'
+    x, web, tg = t.get('twitter'), t.get('website'), t.get('telegram')
+    desc = ''
+    if web:
+        try:
+            r = urllib.request.Request(web, headers={'User-Agent': 'Mozilla/5.0'})
+            page = urllib.request.urlopen(r, timeout=15).read(300_000).decode('utf-8', 'replace')
+            m = (re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']+)', page, re.I)
+                 or re.search(r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']+)', page, re.I)
+                 or re.search(r'<title>([^<]+)</title>', page, re.I))
+            if m: desc = _html.unescape(m.group(1)).strip()[:280]
+        except Exception:
+            pass
+    lines.append('ABOUT (project-supplied, unverified):')
+    lines.append('• Website says: ' + (desc if desc else ('no description found' if web else 'no website')))
+    lines.append('• X: ' + (x or 'none') + ' · Website: ' + (web or 'none') + ' · Telegram: ' + (tg or 'none'))
+    if not (x or web or tg): lines.append('• ⚠️ No socials or website at all — nothing behind the coin but trading.')
+    return '\n\n' + '\n'.join(lines)
+def finish(b, mint):
+    return f'CA (copy this exact address): {mint}\n\n' + b + about(mint) + '\n'
 rows, new, early_new, mom_new, fresh_new = [], 0, 0, 0, 0
 fresh_best = []
 def money(x):
@@ -91,7 +121,7 @@ for b in blocks:
         b += f'\n\nORIGINALITY: {prior}{"+" if prior >= 29 else ""} earlier token(s) with the same name or ticker on DexScreener (any chain) — not a new idea.'
     ok = s >= min_score and sec and sec.group(1) != 'REJECT' and verdict and 'AVOID' not in verdict.group(1)
     if ok and mint.group(1) not in already:
-        (out / f'{mint.group(1)}.txt').write_text(b + '\n')
+        (out / f'{mint.group(1)}.txt').write_text(finish(b, mint.group(1)))
         with sent.open('a') as f: f.write(mint.group(1) + '\n')
         new += 1
         continue
@@ -105,7 +135,7 @@ for b in blocks:
              and not (launches and int(launches.group(1)) >= 50))
     key = 'early:' + mint.group(1)
     if early and key not in already and mint.group(1) not in already:
-        (out / f'early-{mint.group(1)}.txt').write_text(b + '\n')
+        (out / f'early-{mint.group(1)}.txt').write_text(finish(b, mint.group(1)))
         with sent.open('a') as f: f.write(key + '\n')
         early_new += 1
         continue
@@ -131,13 +161,13 @@ for b in blocks:
     if orig_ok and prior == 0: fresh_best.append(f"{tick.group(1).strip()} {s}")
     fkey = 'fresh:' + mint.group(1)
     if fresh and fkey not in already and mint.group(1) not in already:
-        (out / f'fresh-{mint.group(1)}.txt').write_text(b + '\n')
+        (out / f'fresh-{mint.group(1)}.txt').write_text(finish(b, mint.group(1)))
         with sent.open('a') as f: f.write(fkey + '\n')
         fresh_new += 1
         continue
     mkey = 'momentum:' + mint.group(1)
     if mom and mkey not in already and mint.group(1) not in already:
-        (out / f'momentum-{mint.group(1)}.txt').write_text(b + '\n')
+        (out / f'momentum-{mint.group(1)}.txt').write_text(finish(b, mint.group(1)))
         with sent.open('a') as f: f.write(mkey + '\n')
         mom_new += 1
 rows.sort(reverse=True)
