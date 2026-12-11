@@ -78,6 +78,7 @@ for b in blocks:
     if name and tick and lt:
         launch_ms = datetime.datetime.strptime(lt.group(1), '%Y-%m-%d %H:%M').replace(tzinfo=datetime.timezone.utc).timestamp() * 1000
         prior, later, orig_ok, leader = originality(name.group(1).strip(), tick.group(1).strip(), mint.group(1), launch_ms)
+    has_links = bool(re.search(r'^• (X / Twitter|Website) \(project-supplied', b, re.M))
     mcap_m = re.search(r'CURRENT MARKET CAP: \S+ (\$[\d.]+[KMB]?)', b)
     if leader and mcap_m and leader[0] > money(mcap_m.group(1)):
         copycat = True
@@ -117,12 +118,14 @@ for b in blocks:
     mom = (not copycat and sec and sec.group(1) == 'PASS' and hold and float(hold.group(1)) >= 30
            and price and float(price.group(1)) >= 30 and vol and money(vol.group(1)) >= 100e3
            and liq and money(liq.group(1)) >= 30e3
-           # Never for a serial launcher (50+ tokens; 100k+ is treated as a shared launchpad address).
-           and not (launches and 50 <= int(launches.group(1)) < 100_000))
+           # Never for a serial launcher (50-4,999 tokens; 5,000+ is treated as a launchpad's shared deployer).
+           and not (launches and 50 <= int(launches.group(1)) < 5_000)
+           # Lesson from MOONCAT (11 Dec): the coin that ran had a project X/website link; the copy had none.
+           and has_links)
     # NEW NARRATIVE CALL: an idea not seen before (no earlier same name/ticker on DexScreener),
     # young, narrative not crowded, all security checks PASS. A watch call, not a buy signal.
     crowded = re.search(r'NARRATIVE STAGE: (OVERCROWDED|MAINSTREAM ATTENTION|LOSING MOMENTUM)', b)
-    serial = launches and 50 <= int(launches.group(1)) < 100_000
+    serial = launches and 50 <= int(launches.group(1)) < 5_000
     fresh = (not copycat and orig_ok and prior == 0 and sec and sec.group(1) == 'PASS' and s >= FRESH_MIN
              and lt and float(lt.group(2)) <= 24 and not crowded and not serial)
     if orig_ok and prior == 0: fresh_best.append(f"{tick.group(1).strip()} {s}")
