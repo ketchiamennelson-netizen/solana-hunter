@@ -46,16 +46,19 @@ def originality(name, sym, mint, launch_ms):
                                        headers={'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json'})
             pairs += json.load(urllib.request.urlopen(r, timeout=20)).get('pairs') or []
         except Exception:
-            return None, None, False
+            return None, None, False, None
         time.sleep(0.3)
-    first = {}
+    first, mc = {}, {}
     for x in pairs:
         bt = x.get('baseToken') or {}; addr = bt.get('address'); ts = x.get('pairCreatedAt')
         if not addr or addr == mint or not ts: continue
         if norm(bt.get('symbol')) != norm(sym) and norm(bt.get('name')) != norm(name): continue
         first[addr] = min(ts, first.get(addr, ts))
+        if x.get('chainId') == 'solana': mc[addr] = max(x.get('marketCap') or 0, mc.get(addr, 0))
     prior = sum(1 for t in first.values() if t < launch_ms - 60_000)
-    return prior, len(first) - prior, True
+    earlier_sol = [(mc[a], a) for a in mc if first[a] < launch_ms - 60_000]
+    leader = max(earlier_sol) if earlier_sol else None
+    return prior, len(first) - prior, True, leader
 rows, new, early_new, mom_new, fresh_new = [], 0, 0, 0, 0
 fresh_best = []
 def money(x):
@@ -71,10 +74,14 @@ for b in blocks:
     if not (sc and mint): continue
     s = int(sc.group(1)); rows.append((s, tick.group(1).strip() if tick else '?'))
     name = re.search(r'TOKEN NAME: (.*)', b); lt = re.search(r'LAUNCH TIME: \S+ (\d{4}-\d\d-\d\d \d\d:\d\d) UTC \(([\d.]+)h ago\)', b)
-    prior = later = None; orig_ok = False
+    prior = later = leader = None; orig_ok = False; copycat = False
     if name and tick and lt:
         launch_ms = datetime.datetime.strptime(lt.group(1), '%Y-%m-%d %H:%M').replace(tzinfo=datetime.timezone.utc).timestamp() * 1000
-        prior, later, orig_ok = originality(name.group(1).strip(), tick.group(1).strip(), mint.group(1), launch_ms)
+        prior, later, orig_ok, leader = originality(name.group(1).strip(), tick.group(1).strip(), mint.group(1), launch_ms)
+    mcap_m = re.search(r'CURRENT MARKET CAP: \S+ (\$[\d.]+[KMB]?)', b)
+    if leader and mcap_m and leader[0] > money(mcap_m.group(1)):
+        copycat = True
+        b += f'\n\n⚠️ COPYCAT WARNING: an earlier Solana token with the same name/ticker has a BIGGER market cap (${leader[0]:,.0f}): {leader[1]} — this one is probably a copy, not the real coin.'
     if not orig_ok:
         b += '\n\nORIGINALITY: ❔ UNKNOWN (DexScreener name/ticker search unavailable)'
     elif prior == 0:
@@ -92,7 +99,7 @@ for b in blocks:
     age = re.search(r'LAUNCH TIME: .*\(([\d.]+)h ago\)', b)
     stage = re.search(r'NARRATIVE STAGE: (BRAND NEW|EARLY EMERGING|GAINING MOMENTUM)', b)
     launches = re.search(r'creator has launched (\d+) tokens', b)
-    early = (s >= EARLY_MIN and sec and sec.group(1) == 'PASS' and 'REJECT' not in sc.group(0)
+    early = (not copycat and s >= EARLY_MIN and sec and sec.group(1) == 'PASS' and 'REJECT' not in sc.group(0)
              and age and float(age.group(1)) <= EARLY_MAX_AGE and stage
              and not (launches and int(launches.group(1)) >= 50))
     key = 'early:' + mint.group(1)
@@ -107,7 +114,7 @@ for b in blocks:
     price = re.search(r'price \+([\d.]+)% 1h', b)
     vol = re.search(r'1H VOLUME: \S+ (\$[\d.]+[KMB]?)', b)
     liq = re.search(r'^LIQUIDITY: \S+ (\$[\d.]+[KMB]?)', b, re.M)
-    mom = (sec and sec.group(1) == 'PASS' and hold and float(hold.group(1)) >= 30
+    mom = (not copycat and sec and sec.group(1) == 'PASS' and hold and float(hold.group(1)) >= 30
            and price and float(price.group(1)) >= 30 and vol and money(vol.group(1)) >= 100e3
            and liq and money(liq.group(1)) >= 30e3
            # Never for a serial launcher (50+ tokens; 100k+ is treated as a shared launchpad address).
@@ -116,7 +123,7 @@ for b in blocks:
     # young, narrative not crowded, all security checks PASS. A watch call, not a buy signal.
     crowded = re.search(r'NARRATIVE STAGE: (OVERCROWDED|MAINSTREAM ATTENTION|LOSING MOMENTUM)', b)
     serial = launches and 50 <= int(launches.group(1)) < 100_000
-    fresh = (orig_ok and prior == 0 and sec and sec.group(1) == 'PASS' and s >= FRESH_MIN
+    fresh = (not copycat and orig_ok and prior == 0 and sec and sec.group(1) == 'PASS' and s >= FRESH_MIN
              and lt and float(lt.group(2)) <= 24 and not crowded and not serial)
     if orig_ok and prior == 0: fresh_best.append(f"{tick.group(1).strip()} {s}")
     fkey = 'fresh:' + mint.group(1)
