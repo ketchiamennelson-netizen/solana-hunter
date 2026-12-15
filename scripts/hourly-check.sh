@@ -4,7 +4,10 @@
 # that has not been sent before to alerts-to-send/*.txt. Prints a one-line summary.
 set -u
 cd "$(dirname "$0")/.."
-MIN_SCORE="${MIN_SCORE:-75}"
+MIN_SCORE="${MIN_SCORE:-80}"  # spec v2 §8: only high-confidence alerts (80+)
+# Spec v2 (15 Dec): EARLY / NEW NARRATIVE / MOMENTUM calls are retired (below the 80 bar; §13 anti-FOMO).
+# They are still computed for the log line; set LEGACY_CALLS=1 to send them again.
+export LEGACY_CALLS="${LEGACY_CALLS:-0}"
 OUT=alerts-to-send; SENT=sent-alerts.txt; LOG=last-scan.txt
 mkdir -p "$OUT"; touch "$SENT"; rm -f "$OUT"/*.txt
 
@@ -165,6 +168,8 @@ for b in blocks:
     early = (not copycat and s >= EARLY_MIN and sec and sec.group(1) == 'PASS' and 'REJECT' not in sc.group(0)
              and age and float(age.group(1)) <= EARLY_MAX_AGE and stage
              and not (launches and int(launches.group(1)) >= 50))
+    legacy = __import__('os').environ.get('LEGACY_CALLS') == '1'
+    early = early and legacy
     key = 'early:' + mint.group(1)
     if early and key not in already and mint.group(1) not in already:
         (out / f'early-{mint.group(1)}.txt').write_text(finish(b, mint.group(1)))
@@ -191,6 +196,7 @@ for b in blocks:
     fresh = (not copycat and orig_ok and prior == 0 and sec and sec.group(1) == 'PASS' and s >= FRESH_MIN
              and lt and float(lt.group(2)) <= 24 and not crowded and not serial)
     if orig_ok and prior == 0: fresh_best.append(f"{tick.group(1).strip()} {s}")
+    fresh = fresh and legacy; mom = mom and legacy
     fkey = 'fresh:' + mint.group(1)
     if fresh and weather == 'STORM' and fkey not in already and mint.group(1) not in already:
         held += 1; fresh = False  # not recorded as sent: it can still be called once the market calms
