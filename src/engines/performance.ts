@@ -47,14 +47,21 @@ export async function updatePerformance() {
       sets.push(`max_drawdown_pct=GREATEST(COALESCE(max_drawdown_pct,0), CASE WHEN GREATEST(COALESCE(peak_price,0),${p(cur)})>0 THEN (1 - ${p(cur)}/GREATEST(COALESCE(peak_price,0),${p(cur)}))*100 ELSE 0 END)`);
     }
     let last = true;
+    const missed: string[] = [];
     for (const cp of CHECKPOINTS) {
-      if (r[`price_${cp.col}`] !== null) continue;
+      if (r[`price_${cp.col}`] !== null || (r.missed_checkpoints ?? []).includes(cp.col)) continue;
       if (elapsed < cp.ms) { last = false; continue; }
+      // Only an on-time measurement counts: within half the checkpoint (min 1h) after it was due.
+      if (elapsed > cp.ms + Math.max(cp.ms / 2, 3_600_000)) {
+        missed.push(cp.col);
+        continue;
+      }
       if (cur === null) { last = false; continue; }
       const ret = ((cur - r.entry_price) / r.entry_price) * 100;
       sets.push(`price_${cp.col}=${p(cur)}`, `ret_${cp.col}=${p(ret)}`);
       if (cp.col === '24h' || cp.col === '7d') sets.push(`exec_ret_${cp.col}=${p(dead ? -100 : executableReturn(r.entry_liquidity, liq, cur / r.entry_price))}`);
     }
+    if (missed.length) sets.push(`missed_checkpoints=array_cat(missed_checkpoints, ${p(missed)}::text[])`);
     if (last || (dead && elapsed > 7 * 86_400_000)) sets.push('complete=true');
     await query(`UPDATE historical_performance SET ${sets.join(', ')} WHERE mint=$1`, vals);
     updated++;

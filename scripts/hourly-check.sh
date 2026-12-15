@@ -11,6 +11,7 @@ export LEGACY_CALLS="${LEGACY_CALLS:-0}"
 OUT=alerts-to-send; SENT=sent-alerts.txt; LOG=last-scan.txt
 mkdir -p "$OUT"; touch "$SENT"; rm -f "$OUT"/*.txt
 
+if [ "${CI:-}" != "true" ]; then   # local chat container: start our own Postgres/Redis
 if [ ! -f /tmp/pgdata/PG_VERSION ]; then
   rm -rf /tmp/pgdata; mkdir -p /tmp/pgdata; chown postgres /tmp/pgdata
   runuser -u postgres -- /usr/lib/postgresql/16/bin/initdb -D /tmp/pgdata -A trust >/dev/null
@@ -23,10 +24,17 @@ fi
 redis-cli ping >/dev/null 2>&1 || redis-server --daemonize yes --port 6379 >/dev/null
 for i in 1 2 3 4 5 6 7 8 9 10; do pg_isready -h /tmp -q && redis-cli ping >/dev/null 2>&1 && break; sleep 1; done
 [ "${NEWDB:-0}" = 1 ] && psql -h /tmp -U postgres -qc "create database hunter" >/dev/null
+fi
 [ -d node_modules ] || npm ci --silent >/dev/null 2>&1
 
 NODE_USE_ENV_PROXY=1 SCAN_LIMIT="${SCAN_LIMIT:-10}" timeout 560 npm run -s scan:once > "$LOG" 2>&1
 code=$?
+
+# On GitHub Actions the disk is temporary, so the "already sent" list lives in the database.
+if [ "${CI:-}" = "true" ]; then
+  psql "$DATABASE_URL" -qAtc "select key from sent_alert_keys" > "$SENT" || { echo "exit=1 | could not read sent_alert_keys"; exit 1; }
+  cp "$SENT" "$SENT.before"
+fi
 
 python3 -I - "$LOG" "$OUT" "$SENT" "$MIN_SCORE" "$code" <<'PY'
 import re, sys, pathlib
@@ -214,5 +222,13 @@ for b in blocks:
         mom_new += 1
 rows.sort(reverse=True)
 top = ', '.join(f'{t} {s}' for s, t in rows[:5]) or 'none'
-print(f"exit={code} | weather={weather}{f' (held back {held})' if held else ''} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | EARLY WATCH={early_new} | MOMENTUM={mom_new} | NEW NARRATIVE={fresh_new} | original ideas seen: {', '.join(fresh_best) or 'none'}")
+outc = re.search(r'^Outcome tracking: .*$', text, re.M)
+print(f"exit={code} | {outc.group(0) if outc else 'Outcome tracking: not run'} | weather={weather}{f' (held back {held})' if held else ''} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | EARLY WATCH={early_new} | MOMENTUM={mom_new} | NEW NARRATIVE={fresh_new} | original ideas seen: {', '.join(fresh_best) or 'none'}")
 PY
+
+if [ "${CI:-}" = "true" ]; then
+  sort "$SENT.before" > "$SENT.a"; sort "$SENT" > "$SENT.b"
+  comm -13 "$SENT.a" "$SENT.b" | while read -r k; do
+    [ -n "$k" ] && psql "$DATABASE_URL" -qAtc "insert into sent_alert_keys(key) values ('${k//\'/}') on conflict do nothing"
+  done
+fi
