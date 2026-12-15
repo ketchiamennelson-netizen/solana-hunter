@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>100X Hunter Setup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, practical checklist for a beginner on a phone.
+   IDEA: a printed pre-flight checklist you tick off.
+   PICTURE: the checklist itself with a live progress bar.
+   COLOUR and TYPE: white ground, ink, teal accent; Libre Franklin.
+   LAYOUT: one reading column, steps as numbered cards, links as big buttons. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1416);--ink:light-dark(#15191b,#e8eef0);--mut:light-dark(#5b6569,#9aa6aa);--line:light-dark(#dde3e5,#2a3337);--acc:light-dark(#0d7680,#3fb6c0);--soft:light-dark(#eef6f7,#16262a);--code:light-dark(#f3f5f6,#1a2124)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.55 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:720px;margin:0 auto;padding:clamp(24px,4vw,48px) max(5vw,16px) 64px}
+h1{font-weight:800;font-size:clamp(30px,6vw,44px);line-height:1.05;margin:0 0 10px;text-wrap:balance}
+.lede{color:var(--mut);margin:0 0 22px}
+.prog{position:sticky;top:0;z-index:2;background:var(--bg);padding:10px 0 12px;border-bottom:1px solid var(--line);margin-bottom:18px}
+.bar{height:10px;border-radius:6px;background:var(--soft);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
+.prog p{margin:6px 0 0;font-size:14px;color:var(--mut)}
+h2{font-size:22px;margin:34px 0 4px}
+h2 small{display:block;font-size:14px;font-weight:400;color:var(--mut);margin-top:2px}
+.step{border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:12px 0;display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;align-items:start}
+.step.done{background:var(--soft)}
+.step.done .t{text-decoration:line-through;color:var(--mut)}
+.chk{width:44px;height:44px;border-radius:10px;border:2px solid var(--acc);background:transparent;color:var(--acc);font-size:22px;font-weight:800;cursor:pointer}
+.step.done .chk{background:var(--acc);color:var(--bg)}
+.chk:focus-visible,.btn:focus-visible,.copy:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.t{font-weight:600;margin:9px 0 4px}
+.step p,.step ul{margin:6px 0}
+.step ul{padding-left:20px}
+.btn{display:inline-block;margin:6px 8px 2px 0;padding:10px 16px;min-height:44px;border-radius:8px;background:var(--acc);color:#fff;text-decoration:none;font-weight:600}
+pre{position:relative;background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 12px 12px 14px;margin:8px 0;overflow-x:auto;font-size:14px}
+pre code{font-family:ui-monospace,Menlo,Consolas,monospace;white-space:pre}
+.copy{float:right;margin:-4px -4px 6px 8px;min-height:36px;padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:600 13px "Libre Franklin",sans-serif;cursor:pointer}
+.warn{border-left:4px solid #c2410c;background:light-dark(#fff4ed,#2a1a12);padding:12px 14px;border-radius:6px;margin:14px 0}
+.note{color:var(--mut);font-size:14.5px}
+table{width:100%;border-collapse:collapse;font-size:15px;margin:8px 0}
+td{border-bottom:1px solid var(--line);padding:8px 6px;vertical-align:top}
+td:first-child{white-space:nowrap;font-weight:600;padding-right:12px}
+@media(prefers-reduced-motion:reduce){.bar i{transition:none}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<h1>Set up SOLANA 100X HUNTER</h1>
+<p class="lede">Tick each step as you go; your progress is remembered on this device. The bot only does research and alerts. It never trades and never needs your wallet or seed phrase.</p>
+
+<div class="prog" aria-live="polite"><div class="bar"><i id="barfill"></i></div><p id="progtext">0 of 0 steps done</p></div>
+
+<h2>On your iPhone<small>About 10 minutes</small></h2>
+<div id="phone"></div>
+
+<h2>On a computer<small>About 30–45 minutes, Windows or Mac</small></h2>
+<div class="warn"><b>Keep your bot token, ID and keys private.</b> Don't paste them into chats, screenshots or public places. They only go into the <code>.env</code> file on the computer.</div>
+<div id="computer"></div>
+
+<h2>Everyday use</h2>
+<table>
+<tr><td>Stop</td><td><code>docker compose stop</code></td></tr>
+<tr><td>Start again</td><td><code>docker compose start</code> (Docker Desktop must be open)</td></tr>
+<tr><td>See activity</td><td><code>docker compose logs -f hunter</code> (Ctrl + C to stop watching)</td></tr>
+<tr><td>Pause alerts</td><td>Send <code>/settings set alertsPaused true</code> to the bot</td></tr>
+<tr><td>Commands</td><td>/top, /details MINT, /watchlist, /risk, /performance, /settings, /help</td></tr>
+</table>
+<p class="note">The bot runs only while the computer is on and awake. Set sleep to "Never" while plugged in. Expect few alerts in the first days: the system won't invent evidence it doesn't have yet.</p>
+
+<h2>If something goes wrong</h2>
+<table>
+<tr><td>Docker "cannot connect"</td><td>Open Docker Desktop and wait until it shows as running, then retry.</td></tr>
+<tr><td>"Set POSTGRES_PASSWORD"</td><td>The line is missing in <code>.env</code>, or the file was saved as <code>.env.txt</code>.</td></tr>
+<tr><td>Bot doesn't answer</td><td>Check the token and ID in <code>.env</code>, then run <code>docker compose up -d</code> again.</td></tr>
+<tr><td>Anything else</td><td>Copy the error text and paste it to Claude.</td></tr>
+</table>
+</main>
+
+<script>
+{
+const ENV = `TELEGRAM_BOT_TOKEN=paste-your-botfather-token
+TELEGRAM_ALLOWED_USER_ID=your-id-number
+TELEGRAM_ALERT_CHAT_ID=your-id-number
+HELIUS_API_KEY=paste-helius-key-or-leave-empty
+DASHBOARD_TOKEN=make-up-any-long-password
+POSTGRES_PASSWORD=make-up-another-long-password`;
+
+const phone = [
+  {id:'bot', t:'Create the Telegram bot', done:true, body:`<p>Open BotFather (blue tick), send <code>/newbot</code>, name it <b>SOLANA 100X HUNTER</b>, pick a username ending in <code>bot</code>. Save the token in Notes.</p><a class="btn" href="https://t.me/BotFather">Open BotFather</a>`},
+  {id:'uid', t:'Get your Telegram ID', done:true, body:`<p>Tap Start and save the <b>Id</b> number in Notes.</p><a class="btn" href="https://t.me/userinfobot">Open userinfobot</a>`},
+  {id:'helius', t:'Free Helius key (optional)', body:`<p>Sign up and copy your API key into Notes. It helps catch serial scammers; you can skip it and add it later.</p><a class="btn" href="https://dashboard.helius.dev">Open Helius</a>`},
+  {id:'zip', t:'Keep the project file safe', body:`<p>Save <b>solana-100x-hunter.zip</b> from the Claude chat to Files or iCloud Drive. On the computer you can also log in at <b>claude.ai</b>, open this same chat and download the zip there.</p>`},
+];
+const computer = [
+  {id:'docker', t:'Install Docker Desktop', body:`<p>Download for your system and install. On Windows accept everything it asks (including WSL) and restart if asked. Open it and wait until it shows as running. Creating an account is optional.</p><a class="btn" href="https://www.docker.com/products/docker-desktop/">Get Docker Desktop</a>`},
+  {id:'unzip', t:'Unzip the project', body:`<p>Unzip <b>solana-100x-hunter.zip</b> somewhere easy, such as the Desktop. You get a folder called <code>solana-100x-hunter</code>.</p>`},
+  {id:'env', t:'Create your settings file', body:`<ul><li>In the folder, copy <code>.env.example</code> and name the copy exactly <code>.env</code>. On a Mac, press Cmd + Shift + . to show hidden files. On Windows, turn on View → Show → File name extensions so it can't become <code>.env.txt</code>.</li><li>Open <code>.env</code> in Notepad or TextEdit and fill in these lines. Leave the rest as it is.</li></ul><pre><button class="copy" data-copy="env">Copy</button><code>${esc(ENV)}</code></pre>`},
+  {id:'run', t:'Start it', body:`<p><b>Windows:</b> open the folder, click the address bar, type <code>cmd</code> and press Enter.<br><b>Mac:</b> open Terminal, type <code>cd </code>, drag the folder in, press Enter.</p><p>Then run this. The first time takes 3–10 minutes:</p><pre><button class="copy" data-copy="up">Copy</button><code>docker compose up -d --build</code></pre>`},
+  {id:'test', t:'Check it works', body:`<p>Send <code>/start</code> to your bot. It should reply "Activated". Then send <code>/scan</code>, wait about 5 minutes and send <code>/top</code>.</p><p class="note">Dashboard on the computer: http://localhost:8080/?token=YOUR_DASHBOARD_TOKEN</p>`},
+];
+const copies = { env: ENV, up: 'docker compose up -d --build' };
+
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+let state = {};
+try { state = JSON.parse(localStorage.getItem('hunter-setup') || '{}'); } catch (e) { state = {}; }
+for (const s of phone) if (s.done && !(s.id in state)) state[s.id] = true;
+const all = phone.concat(computer);
+
+const render = (list) => list.map((s, i) => `<div class="step${state[s.id] ? ' done' : ''}" data-id="${s.id}">
+  <button class="chk" aria-pressed="${!!state[s.id]}" aria-label="Mark step done: ${esc(s.t)}">${state[s.id] ? '✓' : i + 1}</button>
+  <div><p class="t">${esc(s.t)}</p>${s.body}</div></div>`).join('');
+
+function draw(){
+  document.getElementById('phone').innerHTML = render(phone);
+  document.getElementById('computer').innerHTML = render(computer);
+  const n = all.filter(s => state[s.id]).length;
+  document.getElementById('barfill').style.width = (n / all.length * 100) + '%';
+  document.getElementById('progtext').textContent = n === all.length ? 'All done. Your bot is running.' : `${n} of ${all.length} steps done`;
+}
+
+document.addEventListener('click', async (e) => {
+  const chk = e.target.closest('.chk');
+  if (chk) {
+    const id = chk.closest('.step').dataset.id;
+    state[id] = !state[id];
+    try { localStorage.setItem('hunter-setup', JSON.stringify(state)); } catch (err) {}
+    draw();
+    return;
+  }
+  const cp = e.target.closest('.copy');
+  if (cp) {
+    try { await navigator.clipboard.writeText(copies[cp.dataset.copy]); cp.textContent = 'Copied'; }
+    catch (err) { cp.textContent = 'Select & copy'; }
+    setTimeout(() => { cp.textContent = 'Copy'; }, 1800);
+  }
+});
+draw();
+}
+</script>
+</body>
+</html>

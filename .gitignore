@@ -10,3 +10,5 @@ sent-alerts.txt
 last-scan.txt
 market-weather.txt
 dump.rdb
+__pycache__/
+alerts-sent/
