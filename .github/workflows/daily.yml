@@ -1,0 +1,36 @@
+# Daily report to Telegram: scanner health, data sources, coins analysed, how earlier coins did, trade-log status.
+# On the 1st of each month it also sends the trade log CSVs (USD + ZAR, FIFO gains) for SARS records.
+# Research only: nothing here buys, sells, swaps or signs anything.
+name: daily-report
+
+on:
+  schedule:
+    - cron: '13 5 * * *'   # about 07:13 South Africa time
+  workflow_dispatch:
+    inputs:
+      send_csv:
+        description: 'Also send the trade log CSV files'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      ALERTS_PAUSED: ${{ vars.ALERTS_PAUSED }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure psql
+        run: command -v psql || (sudo apt-get update -q && sudo apt-get install -yq postgresql-client)
+      - name: Daily report
+        run: python3 scripts/ops.py daily-report
+      - name: Trade log CSV
+        run: |
+          if [ "${{ inputs.send_csv }}" = "true" ] || [ "$(date -u +%d)" = "01" ]; then python3 scripts/ops.py trades-csv; else echo "not the 1st"; fi

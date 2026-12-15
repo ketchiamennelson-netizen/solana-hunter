@@ -1,0 +1,52 @@
+# Log a trade YOU made by hand, for your records and SARS (USD and ZAR). This system never trades.
+# Run it from GitHub (Actions > log-trade > Run workflow) or ask Claude to run it for you.
+# The repository is public: the script reads these fields privately and never prints them to the log.
+name: log-trade
+
+on:
+  workflow_dispatch:
+    inputs:
+      side:
+        description: 'buy or sell'
+        type: choice
+        options: [buy, sell]
+        required: true
+      symbol:
+        description: 'Coin ticker, e.g. BONK'
+        required: true
+      mint:
+        description: 'Coin mint address'
+        required: true
+      token_amount:
+        description: 'How many coins you bought or sold'
+        required: true
+      sol_amount:
+        description: 'SOL you paid (buy) or received (sell), before fees'
+        required: true
+      fee_sol:
+        description: 'Fees in SOL (network + platform), 0 if unsure'
+        default: '0'
+      time_utc:
+        description: 'When, in UTC, like 2026-12-15 14:30 (empty = now)'
+        default: ''
+      notes:
+        description: 'Optional note'
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure psql
+        run: command -v psql || (sudo apt-get update -q && sudo apt-get install -yq postgresql-client)
+      - name: Log trade
+        run: python3 scripts/ops.py log-trade

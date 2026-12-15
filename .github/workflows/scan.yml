@@ -2,6 +2,8 @@
 # Research only: nothing here buys, sells, swaps or signs anything.
 # Secrets (repository Settings > Secrets and variables > Actions):
 #   DATABASE_URL, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+# Stop switch (repository Settings > Secrets and variables > Actions > Variables):
+#   ALERTS_PAUSED = true  -> scans keep running and logging, but no coin alerts are sent.
 name: scan
 
 on:
@@ -56,11 +58,21 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # Passed as data, never pasted into the script: the line contains coin names that anyone can choose.
+          LINE: ${{ steps.scan.outputs.line }}
+          PAUSED: ${{ vars.ALERTS_PAUSED }}
+          TEST_MESSAGE: ${{ inputs.test_message }}
         run: |
-          if [ "${{ inputs.test_message }}" = "true" ]; then
+          if [ "$TEST_MESSAGE" = "true" ]; then
             python3 scripts/send-alerts.py --hello "✅ Scanner connected: GitHub Actions can reach your Telegram. Scans run every 15 minutes; only coins scoring 80+ are sent."
           fi
-          case "${{ steps.scan.outputs.line }}" in
-            exit=0*) python3 scripts/send-alerts.py ;;
+          python3 scripts/ops.py record-run "$LINE" || echo "could not record run"
+          case "$LINE" in
+            exit=0*)
+              if [ "$PAUSED" = "true" ]; then
+                echo "stop switch on: alerts not sent"; mkdir -p alerts-sent; mv alerts-to-send/*.txt alerts-sent/ 2>/dev/null || true
+              else
+                python3 scripts/send-alerts.py
+              fi ;;
             *) python3 scripts/send-alerts.py --warn "scan failed or produced no summary at $(date -u '+%H:%M UTC'). Check the GitHub Actions log." ; exit 1 ;;
           esac
