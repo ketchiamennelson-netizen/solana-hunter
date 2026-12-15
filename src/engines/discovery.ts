@@ -31,7 +31,7 @@ export function applyFilters(m: FilterMetrics, s: Settings): FilterResult {
   else if (m.mcap > s.maxMcap) misses.push(`mcap above $${s.maxMcap}`);
 
   if (m.liquidity === null) misses.push('liquidity unknown');
-  else if (m.liquidity < Math.min(5_000, s.minLiquidity)) return { pass: false, hardFail: `liquidity $${Math.round(m.liquidity)} too thin`, misses };
+  else if (m.liquidity < s.minLiquidity * 0.5) return { pass: false, hardFail: `liquidity $${Math.round(m.liquidity)} too thin`, misses };
   else if (m.liquidity < s.minLiquidity) misses.push(`liquidity below $${s.minLiquidity}`);
 
   if (m.vol1h === null || m.vol1h < s.minVol1h) misses.push(`1h volume below $${s.minVol1h}`);
@@ -64,8 +64,9 @@ export async function discoverySweep(s: Settings, maxCandidates: number) {
   const sources: Record<string, string[]> = {};
   const note = (src: string, mints: string[]) => { for (const m of mints) (sources[m] ??= []).push(src); };
 
-  const [recent, trending, organic, traded, profiles, boosts] = await Promise.all([
+  const [recent, trending5m, trending, organic, traded, profiles, boosts] = await Promise.all([
     safe(() => jupiter.recent(), 'jup recent'),
+    safe(() => jupiter.top('toptrending', '5m', 100), 'jup trending 5m'),
     safe(() => jupiter.top('toptrending', '1h', 100), 'jup trending'),
     safe(() => jupiter.top('toporganicscore', '1h', 100), 'jup organic'),
     safe(() => jupiter.top('toptraded', '1h', 100), 'jup traded'),
@@ -73,7 +74,7 @@ export async function discoverySweep(s: Settings, maxCandidates: number) {
     safe(() => dexscreener.latestBoosts(), 'ds boosts'),
   ]);
   const jupMap = new Map<string, JupToken>();
-  for (const [src, list] of [['jupiter_recent', recent], ['jupiter_trending', trending], ['jupiter_organic', organic], ['jupiter_traded', traded]] as const) {
+  for (const [src, list] of [['jupiter_recent', recent], ['jupiter_trending_5m', trending5m], ['jupiter_trending', trending], ['jupiter_organic', organic], ['jupiter_traded', traded]] as const) {
     if (!list) continue;
     note(src, list.map((t) => t.id));
     for (const t of list) jupMap.set(t.id, t);
@@ -96,7 +97,7 @@ export async function discoverySweep(s: Settings, maxCandidates: number) {
   const fetched = missing.length ? (await safe(() => jupiter.byMints(missing), 'jup byMints')) ?? [] : [];
   for (const t of fetched) jupMap.set(t.id, t);
 
-  const candidates: { mint: string; priority: number; misses: string[] }[] = [];
+  const candidates: { mint: string; priority: number; misses: string[]; early: boolean }[] = [];
   let filtered = 0;
   for (const mint of allMints) {
     const j = jupMap.get(mint);
@@ -109,6 +110,16 @@ export async function discoverySweep(s: Settings, maxCandidates: number) {
       [mint, j?.name ?? null, j?.symbol ?? null, j?.launchpad ?? null, j?.dev ?? null, j?.firstPool?.createdAt ?? j?.createdAt ?? null,
         descriptions.get(mint) ?? null, sources[mint]]);
     if (!j) continue;
+    // Point-in-time snapshot at first detection, for every token including filtered ones (spec v2 §10). Never updated.
+    const s1 = j.stats1h, s24 = j.stats24h;
+    await query(`INSERT INTO token_snapshots (mint, price_usd, market_cap, fdv, liquidity_usd, volume_1h, volume_24h, buys_1h, sells_1h,
+        price_change_1h, holder_count, holder_change_1h, organic_buyers_1h, net_buyers_1h, organic_score, source)
+      SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'discovery'
+      WHERE NOT EXISTS (SELECT 1 FROM token_snapshots WHERE mint=$1)`,
+      [mint, j.usdPrice ?? null, j.mcap ?? null, j.fdv ?? null, j.liquidity ?? null,
+        s1 ? (s1.buyVolume ?? 0) + (s1.sellVolume ?? 0) : null, s24 ? (s24.buyVolume ?? 0) + (s24.sellVolume ?? 0) : null,
+        s1?.numBuys ?? null, s1?.numSells ?? null, s1?.priceChange ?? null, j.holderCount ?? null, s1?.holderChange ?? null,
+        s1?.numOrganicBuyers ?? null, s1?.numNetBuyers ?? null, j.organicScore ?? null]);
     const already = (await query<{ status: string; last_analysed_at: Date | null }>('SELECT status, last_analysed_at FROM tokens WHERE mint=$1', [mint]))[0];
     if (already?.last_analysed_at && Date.now() - new Date(already.last_analysed_at).getTime() < 20 * 60_000) continue;
     if (already && ['rejected', 'dead'].includes(already.status)) continue;
@@ -120,10 +131,14 @@ export async function discoverySweep(s: Settings, maxCandidates: number) {
       continue;
     }
     const priority = (j.organicScore ?? 0) + Math.min(50, (j.stats1h?.numOrganicBuyers ?? 0)) + (sources[mint].length - 1) * 5;
-    candidates.push({ mint, priority, misses: fr.misses });
+    candidates.push({ mint, priority, misses: fr.misses, early: (j.mcap ?? Infinity) <= 30_000 });
   }
   candidates.sort((a, b) => b.priority - a.priority);
-  const chosen = candidates.slice(0, maxCandidates);
+  // Spec v2: find coins early. Half the slots go to the best candidates still at or under $30K market cap,
+  // which the organic-score priority would otherwise crowd out with bigger, busier coins.
+  const earlyPick = candidates.filter((c) => c.early).slice(0, Math.ceil(maxCandidates / 2));
+  const rest = candidates.filter((c) => !earlyPick.includes(c)).slice(0, maxCandidates - earlyPick.length);
+  const chosen = [...earlyPick, ...rest];
   logger.info({ seen: allMints.length, filtered, candidates: candidates.length, chosen: chosen.length }, 'discovery sweep');
   return { seen: allMints.length, filtered, chosen };
 }

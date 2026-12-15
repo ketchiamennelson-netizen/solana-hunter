@@ -54,7 +54,10 @@ export function aggregatePairs(mint: string, pairs: DsPair[]) {
     priceUsd: primary.priceUsd ? Number(primary.priceUsd) : null,
     marketCap: primary.marketCap ?? primary.fdv ?? null,
     fdv: primary.fdv ?? null,
-    liquidityUsd: sum((p) => p.liquidity?.usd),
+    // Launchpad bonding curves (e.g. pump.fun before graduation) have no LP, and DexScreener reports no liquidity
+    // for them. That is "unknown here", not $0: callers fall back to Jupiter's curve liquidity.
+    liquidityUsd: own.some((p) => typeof p.liquidity?.usd === 'number') ? sum((p) => p.liquidity?.usd) : null,
+    bondingCurve: own.every((p) => typeof p.liquidity?.usd !== 'number'),
     volume: { m5: sum((p) => p.volume?.m5), h1: sum((p) => p.volume?.h1), h6: sum((p) => p.volume?.h6), h24: sum((p) => p.volume?.h24) },
     buys1h: sum((p) => p.txns?.h1?.buys), sells1h: sum((p) => p.txns?.h1?.sells),
     buys24h: sum((p) => p.txns?.h24?.buys), sells24h: sum((p) => p.txns?.h24?.sells),

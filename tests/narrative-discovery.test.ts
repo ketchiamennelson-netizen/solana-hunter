@@ -23,9 +23,9 @@ describe('narrative lifecycle', () => {
 describe('discovery filters', () => {
   const ok = { ageMin: 120, mcap: 100_000, liquidity: 30_000, vol1h: 10_000, vol24h: 50_000, holderChange1h: 2, netBuyers1h: 10, liquidityChange1h: 1 };
   it('passes a token inside the window', () => expect(applyFilters(ok, DEFAULT_SETTINGS).pass).toBe(true));
-  it('defers tokens younger than the minimum age', () => expect(applyFilters({ ...ok, ageMin: 5 }, DEFAULT_SETTINGS).hardFail).toMatch(/too young/));
+  it('defers tokens younger than the minimum age', () => expect(applyFilters({ ...ok, ageMin: 2 }, DEFAULT_SETTINGS).hardFail).toMatch(/too young/));
   it('allows one soft-threshold exception', () => {
-    const r = applyFilters({ ...ok, mcap: 900_000 }, DEFAULT_SETTINGS);
+    const r = applyFilters({ ...ok, mcap: 200_000 }, DEFAULT_SETTINGS);
     expect(r.pass).toBe(true);
     expect(r.misses.length).toBe(1);
   });

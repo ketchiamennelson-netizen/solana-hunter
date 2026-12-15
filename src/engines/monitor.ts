@@ -22,7 +22,7 @@ export async function decideAlerts(r: ScoredResult): Promise<number[]> {
   if (w) {
     const urgent: string[] = [];
     if (w.last_dev_pct !== null && sec.devPct !== null && w.last_dev_pct - sec.devPct >= 0.5) urgent.push(`Developer selling: holdings ${Number(w.last_dev_pct).toFixed(2)}% → ${sec.devPct.toFixed(2)}%`);
-    const liq = r.ctx.market?.liquidityUsd ?? null;
+    const liq = r.ctx.market?.liquidityUsd ?? r.ctx.jup?.liquidity ?? null;
     if (w.last_liquidity && liq !== null && liq < w.last_liquidity * 0.7) urgent.push(`Liquidity withdrawn: ${fmtUsd(w.last_liquidity)} → ${fmtUsd(liq)}`);
     if (w.last_top10_pct !== null && sec.top10Pct !== null && w.last_top10_pct - sec.top10Pct >= 5 && (r.ctx.market?.priceChange1h ?? 0) < 0)
       urgent.push(`Large holders distributing: top-10 share ${Number(w.last_top10_pct).toFixed(1)}% → ${sec.top10Pct.toFixed(1)}% while price falls`);
@@ -54,7 +54,7 @@ export async function decideAlerts(r: ScoredResult): Promise<number[]> {
   if (!w && !r.score.securityOverride && r.score.total >= 70) {
     await query(`INSERT INTO watchlists (mint, added_by, reason, last_security, last_score, last_dev_pct, last_liquidity, last_top10_pct)
       VALUES ($1,'system',$2,$3,$4,$5,$6,$7) ON CONFLICT (mint) DO NOTHING`,
-      [r.mint, r.score.classification, sec.classification, r.score.total, sec.devPct, r.ctx.market?.liquidityUsd ?? null, sec.top10Pct]);
+      [r.mint, r.score.classification, sec.classification, r.score.total, sec.devPct, r.ctx.market?.liquidityUsd ?? r.ctx.jup?.liquidity ?? null, sec.top10Pct]);
   }
   return ids;
 }

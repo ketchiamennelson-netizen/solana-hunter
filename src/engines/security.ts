@@ -185,11 +185,17 @@ export function evaluateSecurity(input: SecurityInput): SecurityResult {
     }
     lpLockedPct = w > 0 ? s / w : null;
   }
-  const liq = market?.liquidityUsd ?? null;
+  const onCurve = market?.bondingCurve ?? false;
+  const liq = market?.liquidityUsd ?? input.jup?.liquidity ?? null;
   if (lpLockedPct === null) { unknowns.push('LP lock/burn status unverifiable'); checks.liquidity = 'unknown'; }
   else if (lpLockedPct < 50) { warnings.push(`Only ${lpLockedPct.toFixed(0)}% of LP is locked/burned — liquidity can be pulled`); checks.liquidity = 'issue'; }
   else checks.liquidity = 'ok';
   if (liq === null) { unknowns.push('Liquidity data unavailable'); checks.liquidity = 'unknown'; }
+  else if (onCurve) {
+    // Bonding-curve tokens trade against the launchpad's curve contract (no LP to pull); depth is still thin.
+    if (liq < 1_500) { critical.push(`Bonding-curve liquidity only ${Math.round(liq)} USD — exits are not realistically executable`); checks.liquidity = 'issue'; }
+    else if (liq < 5_000) warnings.push(`Still on the launchpad bonding curve with ~$${Math.round(liq)} of depth — small orders move the price a lot`);
+  }
   else if (liq < 5_000) { critical.push(`Liquidity only ${Math.round(liq)} USD — exits are not realistically executable`); checks.liquidity = 'issue'; }
   if (input.prev?.liquidityUsd && liq !== null) {
     const drop = (1 - liq / input.prev.liquidityUsd) * 100;

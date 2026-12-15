@@ -33,8 +33,8 @@ export async function updatePerformance() {
   for (const r of rows) {
     const agg = aggregatePairs(r.mint, pairs);
     const price = agg?.priceUsd ?? null;
-    const liq = agg?.liquidityUsd ?? 0;
-    const dead = !agg || liq < 500;
+    const liq = agg?.liquidityUsd ?? null;  // null on a bonding curve: unknown here, not dead
+    const dead = !agg || (liq !== null && liq < 500);
     const elapsed = Date.now() - new Date(r.recorded_at).getTime();
     const sets: string[] = ['last_checked_at=now()'];
     const vals: unknown[] = [r.mint];

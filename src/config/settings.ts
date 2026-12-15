@@ -15,14 +15,15 @@ export interface Settings {
   alertsPaused: boolean;
 }
 
+// Spec v2 §1-2: detect early, around $5K-$15K market cap (window up to $150K, young tokens only).
 export const DEFAULT_SETTINGS: Settings = {
-  minAgeMin: 15,
-  maxAgeHours: 72,
-  minMcap: 30_000,
-  maxMcap: 750_000,
-  minLiquidity: 15_000,
-  minVol1h: 5_000,
-  minVol24h: 20_000,
+  minAgeMin: 5,
+  maxAgeHours: 24,
+  minMcap: 5_000,
+  maxMcap: 150_000,
+  minLiquidity: 2_500,
+  minVol1h: 1_000,
+  minVol24h: 1_000,
   alertMinScore: 75,
   exceptionTolerance: 1,
   feePct: 1.0,
