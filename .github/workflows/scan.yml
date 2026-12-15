@@ -5,9 +5,8 @@
 name: scan
 
 on:
-  # Schedule switched on once the three secrets are added:
-  # schedule:
-  #   - cron: '*/15 * * * *'   # GitHub may start scheduled runs a few minutes late
+  schedule:
+    - cron: '*/15 * * * *'   # GitHub may start scheduled runs a few minutes late
   workflow_dispatch: {}
 
 concurrency:
