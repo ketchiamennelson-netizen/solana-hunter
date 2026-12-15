@@ -16,8 +16,10 @@ export interface UpsideInput {
   liquidityUsd: number | null;
   feePct: number;                 // per-side cost (pool fee + priority/platform), percent
   positions?: number[];           // USD
-  historical?: { n: number; p10: number; p50: number; p90: number } | null; // observed 7d multiples for similar tokens
 }
+
+/** Hit rates of price targets among this system's own logged, similar-score tokens (spec v2 §8). */
+export interface TargetOdds { sufficient: boolean; n: number; needed: number; rows: { multiple: number; hitPct: number }[]; ruggedPct: number | null }
 
 export interface ScenarioRow {
   multiple: number;
@@ -36,6 +38,7 @@ export interface UpsideResult {
   scenarios: ScenarioRow[];
   cases: CaseRow[];
   notes: string[];
+  targetOdds?: TargetOdds | null;
 }
 
 export const MULTIPLES = [2, 5, 10, 50, 100];
@@ -76,23 +79,8 @@ export function computeUpside(inp: UpsideInput): UpsideResult {
     positions: evaluate(m),
   }));
 
-  let cases: CaseRow[];
-  if (inp.historical && inp.historical.n >= 20) {
-    const h = inp.historical;
-    const basis = `observed 7d outcomes of ${h.n} similar tracked tokens`;
-    cases = [
-      { name: 'BEAR', multiple: h.p10, basis: `10th percentile of ${basis}`, positions: evaluate(h.p10) },
-      { name: 'BASE', multiple: h.p50, basis: `median of ${basis}`, positions: evaluate(h.p50) },
-      { name: 'BULL', multiple: h.p90, basis: `90th percentile of ${basis}`, positions: evaluate(h.p90) },
-    ];
-  } else {
-    notes.push('Bear/base/bull multiples are ASSUMPTIONS (insufficient tracked history to calibrate).');
-    cases = [
-      { name: 'BEAR', multiple: 0.2, basis: 'assumption: narrative fails / liquidity deteriorates', positions: evaluate(0.2) },
-      { name: 'BASE', multiple: 1.5, basis: 'assumption: moderate growth', positions: evaluate(1.5) },
-      { name: 'BULL', multiple: 5, basis: 'assumption: narrative gains significant traction', positions: evaluate(5) },
-    ];
-  }
+  // No assumed bear/base/bull multiples: odds come only from logged outcomes (see targetOdds), else INSUFFICIENT DATA.
+  const cases: CaseRow[] = [];
 
   if (inp.fdv && inp.marketCap && inp.fdv > inp.marketCap * 1.2) notes.push(`FDV (${Math.round(inp.fdv)}) exceeds market cap — unlocked supply may add sell pressure.`);
   const big = scenarios.find((s) => s.multiple === 100);

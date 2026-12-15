@@ -61,6 +61,7 @@ export function aggregatePairs(mint: string, pairs: DsPair[]) {
     volume: { m5: sum((p) => p.volume?.m5), h1: sum((p) => p.volume?.h1), h6: sum((p) => p.volume?.h6), h24: sum((p) => p.volume?.h24) },
     buys1h: sum((p) => p.txns?.h1?.buys), sells1h: sum((p) => p.txns?.h1?.sells),
     buys24h: sum((p) => p.txns?.h24?.buys), sells24h: sum((p) => p.txns?.h24?.sells),
+    priceChange5m: primary.priceChange?.m5 ?? null,
     priceChange1h: primary.priceChange?.h1 ?? null,
     priceChange24h: primary.priceChange?.h24 ?? null,
     pairCreatedAt: own.reduce<number | null>((m, p) => (p.pairCreatedAt && (!m || p.pairCreatedAt < m) ? p.pairCreatedAt : m), null),

@@ -9,13 +9,12 @@ import { investigateDeveloper, type DeveloperReport } from './developer.js';
 import { recordHolders, smartMoneyForToken } from './smartMoney.js';
 import { narrativeForToken } from './narrative.js';
 import { tokenSocial } from './social.js';
-import { computeUpside, type UpsideResult } from './upside.js';
+import { computeUpside, type UpsideResult, type TargetOdds } from './upside.js';
 import { scoreToken, type ScoreResult } from './scoring.js';
 import { getSettings } from '../config/settings.js';
 import { applyFilters } from './discovery.js';
 import type { AggregatedMarket } from '../providers/dexscreener.js';
 import type { JupToken } from '../providers/jupiter.js';
-import { percentile } from '../lib/util.js';
 
 /** Pipeline context handed between workers via Redis (1h TTL). */
 export interface Ctx {
@@ -84,13 +83,25 @@ export async function stepSmartMoney(ctx: Ctx) {
   return ctx;
 }
 
-async function historicalCalibration(score: number) {
-  const rows = await query<{ m: number }>(`SELECT (price_7d/entry_price) AS m FROM historical_performance
-    WHERE price_7d IS NOT NULL AND entry_price > 0 AND score BETWEEN $1 AND $2`, [score - 10, score + 10]);
-  const rugged = await query<{ n: number }>(`SELECT count(*)::int n FROM historical_performance WHERE rugged AND recorded_at < now() - interval '7 days' AND score BETWEEN $1 AND $2`, [score - 10, score + 10]);
-  const ms = rows.map((r) => r.m).concat(Array(rugged[0]?.n ?? 0).fill(0));
-  if (ms.length < 20) return null;
-  return { n: ms.length, p10: percentile(ms, 10)!, p50: percentile(ms, 50)!, p90: percentile(ms, 90)! };
+/**
+ * Spec v2 §8: price-target odds come only from this system's own logged outcomes (score-v2 tokens with a similar score,
+ * at least 7 days old so the window is complete; rugged/dead tokens count as misses). Otherwise INSUFFICIENT DATA.
+ * Peaks are only known at measured checkpoints, so hit rates are a floor, not an exact figure.
+ */
+export const MIN_BASE_RATE_SAMPLE = 30;
+async function targetOdds(score: number): Promise<TargetOdds> {
+  const r = (await query<any>(`SELECT count(*)::int n,
+      count(*) FILTER (WHERE peak_price >= entry_price*2)::int x2,
+      count(*) FILTER (WHERE peak_price >= entry_price*5)::int x5,
+      count(*) FILTER (WHERE peak_price >= entry_price*10)::int x10,
+      count(*) FILTER (WHERE rugged)::int rugged
+    FROM historical_performance WHERE score_version=2 AND entry_price > 0 AND recorded_at < now() - interval '7 days'
+      AND score BETWEEN $1 AND $2`, [score - 10, score + 10]))[0];
+  const n = r?.n ?? 0;
+  if (n < MIN_BASE_RATE_SAMPLE) return { sufficient: false, n, needed: MIN_BASE_RATE_SAMPLE, rows: [], ruggedPct: null };
+  const pct = (k: number) => Math.round((k / n) * 1000) / 10;
+  return { sufficient: true, n, needed: MIN_BASE_RATE_SAMPLE, ruggedPct: pct(r.rugged),
+    rows: [{ multiple: 2, hitPct: pct(r.x2) }, { multiple: 5, hitPct: pct(r.x5) }, { multiple: 10, hitPct: pct(r.x10) }] };
 }
 
 export interface ScoredResult {
@@ -113,13 +124,14 @@ export async function stepScore(ctx: Ctx): Promise<ScoredResult> {
   const liq = ctx.market?.liquidityUsd ?? ctx.jup?.liquidity ?? null;
   const s1 = ctx.jup?.stats1h;
   const upside = computeUpside({ marketCap: mcap, fdv: ctx.market?.fdv ?? ctx.jup?.fdv ?? null, priceUsd: ctx.market?.priceUsd ?? ctx.jup?.usdPrice ?? null,
-    liquidityUsd: liq, feePct: settings.feePct, historical: security.classification !== 'REJECT' ? await historicalCalibration(60) : null });
+    liquidityUsd: liq, feePct: settings.feePct });
 
   const base = {
     ageHours: age, marketCap: mcap, liquidityUsd: liq,
     liquidityChange1hPct: s1?.liquidityChange ?? (prevSnap?.liquidity_usd && liq ? ((liq - prevSnap.liquidity_usd) / prevSnap.liquidity_usd) * 100 : null),
-    vol1h: ctx.market?.volume.h1 ?? null, vol24h: ctx.market?.volume.h24 ?? null,
+    vol5m: ctx.market?.volume.m5 ?? null, vol1h: ctx.market?.volume.h1 ?? null, vol24h: ctx.market?.volume.h24 ?? null,
     buys1h: ctx.market?.buys1h ?? s1?.numBuys ?? null, sells1h: ctx.market?.sells1h ?? s1?.numSells ?? null,
+    priceChange5m: ctx.market?.priceChange5m ?? ctx.jup?.stats5m?.priceChange ?? null,
     priceChange1h: ctx.market?.priceChange1h ?? s1?.priceChange ?? null, priceChange24h: ctx.market?.priceChange24h ?? null,
     holderCount: ctx.jup?.holderCount ?? ctx.rug?.totalHolders ?? null, holderChange1hPct: s1?.holderChange ?? null,
     organicBuyers1h: s1?.numOrganicBuyers ?? null, netBuyers1h: s1?.numNetBuyers ?? null,
@@ -137,6 +149,7 @@ export async function stepScore(ctx: Ctx): Promise<ScoredResult> {
     social = await tokenSocial(ctx.mint, token?.symbol ?? null);
     if (social) score = scoreToken({ ...base, social });
   }
+  upside.targetOdds = score.securityOverride ? null : await targetOdds(score.total);
 
   const filter = applyFilters({
     ageMin: age !== null ? age * 60 : null, mcap, liquidity: liq, vol1h: base.vol1h, vol24h: base.vol24h,
@@ -152,12 +165,12 @@ export async function stepScore(ctx: Ctx): Promise<ScoredResult> {
       JSON.stringify(security.checks), JSON.stringify({ rugcheck_risks: ctx.rug?.risks ?? null, holders: security.holders.slice(0, 20) })]);
 
   const c = score.components;
-  const scoreRow = (await query<{ id: number }>(`INSERT INTO opportunity_scores (mint, total, narrative, community, smart_money, security, liquidity, distribution, momentum, timing,
-      classification, verdict, security_classification, confidence, explanation, upside, passed_filters, filter_misses)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
-    [ctx.mint, score.total, c.narrative.score, c.community.score, c.smartMoney.score, c.security.score, c.liquidity.score, c.distribution.score,
-      c.momentum.score, c.timing.score, score.classification, score.verdict, security.classification, score.confidence,
-      JSON.stringify({ components: c, confidenceReasons: score.confidenceReasons }), JSON.stringify(upside), filter.pass, JSON.stringify(filter.misses)]))[0];
+  const scoreRow = (await query<{ id: number }>(`INSERT INTO opportunity_scores (mint, total, narrative, smart_money, liquidity, on_chain, volume_accel, holders, social, technical,
+      score_version, classification, verdict, security_classification, confidence, explanation, upside, passed_filters, filter_misses)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,2,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
+    [ctx.mint, score.total, c.narrative.score, c.smartMoney.score, c.liquidity.score, c.onChain.score, c.volume.score, c.holders.score, c.social.score,
+      c.technical.score, score.classification, score.verdict, security.classification, score.confidence,
+      JSON.stringify({ components: c, confidenceReasons: score.confidenceReasons, antiFomo: score.antiFomo }), JSON.stringify(upside), filter.pass, JSON.stringify(filter.misses)]))[0];
 
   const status = security.classification === 'REJECT' ? 'rejected' : score.total >= 70 ? 'qualified' : 'analysed';
   await query(`UPDATE tokens SET status=$2, status_reason=$3, latest_score=$4, latest_security=$5, last_analysed_at=now(), updated_at=now() WHERE mint=$1`,
@@ -165,8 +178,8 @@ export async function stepScore(ctx: Ctx): Promise<ScoredResult> {
 
   // Paper-tracking cohort: every scored token, qualified or rejected, measured forward from first scoring.
   const cohort = security.classification === 'REJECT' ? 'rejected_security' : score.total >= settings.alertMinScore ? 'qualified_no_alert' : 'rejected_score';
-  await query(`INSERT INTO historical_performance (mint, cohort, score, security_classification, verdict, narrative_slug, entry_price, entry_mcap, entry_liquidity, peak_price, min_price)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$7,$7) ON CONFLICT (mint) DO NOTHING`,
+  await query(`INSERT INTO historical_performance (mint, cohort, score, security_classification, verdict, narrative_slug, entry_price, entry_mcap, entry_liquidity, peak_price, min_price, score_version)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$7,$7,2) ON CONFLICT (mint) DO NOTHING`,
     [ctx.mint, cohort, score.total, security.classification, score.verdict, narrative?.slug ?? null, ctx.market?.priceUsd ?? ctx.jup?.usdPrice ?? null, mcap, liq]);
 
   return { mint: ctx.mint, ctx, score, upside, security, narrative, smartMoney, social, snapshot, token, filterMisses: filter.misses, passedFilters: filter.pass, paidPromotion, ageHours: age, scoreId: scoreRow.id };

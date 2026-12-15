@@ -11,8 +11,9 @@ import { runNarrativeCycle } from '../src/engines/narrative.js';
 import { getSettings } from '../src/config/settings.js';
 import { formatAlert } from '../src/telegram/format.js';
 import { flushProviderHealth } from '../src/lib/health.js';
-import { pool } from '../src/db/pool.js';
+import { pool, query } from '../src/db/pool.js';
 import { updatePerformance } from '../src/engines/performance.js';
+import { reclassifyWallets } from '../src/engines/smartMoney.js';
 import { redis } from '../src/queue/connection.js';
 
 const strip = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -37,6 +38,13 @@ for (const m of mints) {
 if (!target) {
   try { const u = await updatePerformance(); console.log(`Outcome tracking: ${u.updated} tokens re-measured`); }
   catch (e) { console.log(`Outcome tracking: FAILED (${(e as Error).message})`); }
+  // Smart-money grading from those outcomes (was only run by the long-lived worker, so never ran in one-shot scans).
+  try {
+    const w = await reclassifyWallets();
+    const v = (await query<{ c: string; n: number }>(`SELECT classification c, count(*)::int n FROM tracked_wallets
+      WHERE classification IN ('VERIFIED_PERFORMER','EARLY_ENTRY_SPECIALIST') GROUP BY 1`));
+    console.log(`Wallet grading: ${w.wallets} wallets checked, ${w.changed} changed, proven: ${v.map((r) => `${r.c}=${r.n}`).join(' ') || 'none yet'}`);
+  } catch (e) { console.log(`Wallet grading: FAILED (${(e as Error).message})`); }
 }
 await flushProviderHealth();
 await pool.end();

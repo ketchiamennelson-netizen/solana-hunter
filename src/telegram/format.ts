@@ -1,4 +1,5 @@
 import type { ScoredResult } from '../engines/pipeline.js';
+import { LABELS, type ComponentKey } from '../engines/scoring.js';
 import { fmtUsd, fmtPct } from '../lib/util.js';
 
 export const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -67,15 +68,18 @@ export function formatAlert(r: ScoredResult, header = 'NEW TOKEN DISCOVERED.'): 
   L.push(`<b>NARRATIVE STAGE:</b> ${n ? `${n.stage.replace(/_/g, ' ')} (${n.tokenCount} tokens; this is #${n.tokenRank ?? '?'} by launch)` : `${U} UNKNOWN`}`);
   L.push(`<b>SOCIAL ATTENTION:</b> ${r.social ? `${V} X: ${r.social.mentions} recent posts, ${r.social.uniqueAuthors} unique authors, ${r.social.notableAuthors} notable, ${(r.social.botSuspectRatio * 100).toFixed(0)}% bot-suspect` : `${U} UNAVAILABLE (no X API data) — on-chain proxy: Jupiter organic score ${j?.organicScore !== undefined ? j.organicScore.toFixed(0) : 'UNKNOWN'}`}`);
   L.push(`<b>SMART-MONEY ACTIVITY:</b> ${sm.verifiedWallets + sm.earlyWallets > 0 ? `${V} ${sm.verifiedWallets} verified performers, ${sm.earlyWallets} early specialists (${sm.independentClusters} independent clusters)${sm.accumulating === true ? ', accumulating' : sm.accumulating === false ? ', reducing' : ''}` : 'None verified among top holders (tracking history still building)'}${sm.devLinkedWallets ? ` · ⚠️ ${sm.devLinkedWallets} dev-linked` : ''}`, '');
-  L.push(`<b>SECURITY CLASSIFICATION:</b> ${sec.classification === 'PASS' ? '🟢 PASS' : sec.classification === 'WARNING' ? '🟡 WARNING' : '🔴 REJECT'}`);
+  L.push(`<b>SECURITY GATE:</b> ${sec.classification === 'PASS' ? '🟢 PASS — no red flags found by these checks (not a guarantee)' : sec.classification === 'WARNING' ? '🟡 WARNING — see risks below' : '🔴 REJECT — no buy recommendation'}`);
   L.push(`<b>OPPORTUNITY SCORE:</b> ${r.score.total}/100 — ${esc(r.score.classification)}`);
   L.push(`<b>RESEARCH CONFIDENCE:</b> ${r.score.confidence}${r.score.confidenceReasons.length ? ` (${esc(r.score.confidenceReasons.join('; '))})` : ''}`, '');
 
-  L.push('<b>WHY THIS TOKEN IS INTERESTING:</b>');
+  if (r.score.antiFomo) L.push(`<b>ANTI-FOMO:</b> ⏳ ${esc(r.score.antiFomo)} — not an early entry`, '');
+  L.push('<b>SCORE BREAKDOWN:</b>');
   const comps = r.score.components;
   for (const [k, c] of Object.entries(comps)) {
     const pos = c.reasons.filter((x) => x.startsWith('+'));
-    L.push(`• <b>${k}</b> ${c.score}/${c.max}${pos.length ? `: ${esc(pos.map((x) => x.replace(/^\+[\d.]+ /, '')).join('; '))}` : ''}`);
+    const zero = c.reasons.find((x) => x.startsWith('0 '));
+    const why = pos.length ? pos.map((x) => x.replace(/^\+[\d.]+ /, '')).join('; ') : zero ? zero.slice(2) : '';
+    L.push(`• <b>${LABELS[k as ComponentKey] ?? k}</b> ${c.score}/${c.max}${why ? `: ${esc(why)}` : ''}`);
   }
   L.push('');
   L.push(`<b>POTENTIAL UPSIDE</b> <i>(${E} theoretical market-cap multiples vs executable value of $50 after fees, slippage & exit impact)</i>:`);
@@ -84,10 +88,11 @@ export function formatAlert(r: ScoredResult, header = 'NEW TOKEN DISCOVERED.'): 
       const p50 = s.positions.find((p) => p.invest === 50)!;
       L.push(`${s.multiple}X: mcap ${fmtUsd(s.targetMarketCap)} · needs ~${fmtUsd(s.requiredNetInflowUsd)} net inflow · $50 → ${fmtUsd(p50.executableValue)} executable (theoretical ${fmtUsd(p50.theoreticalValue)})`);
     }
-    L.push('<i>Cases ($20 / $50 / $100 executable):</i>');
-    for (const c of r.upside.cases) {
-      L.push(`${c.name} ${c.multiple.toFixed(2)}x — ${c.positions.map((p) => fmtUsd(p.executableValue)).join(' / ')} <i>(${esc(c.basis)})</i>`);
-    }
+    const o = r.upside.targetOdds;
+    if (o?.sufficient) {
+      L.push(`<b>How often similar coins hit targets within 7 days</b> <i>(${o.n} logged coins with a similar score; a floor, not exact)</i>:`);
+      L.push(o.rows.map((x) => `${x.multiple}x: ${x.hitPct}%`).join(' · ') + (o.ruggedPct !== null ? ` · died/rugged: ${o.ruggedPct}%` : ''));
+    } else L.push(`<b>Chance of hitting 2x/5x/10x:</b> INSUFFICIENT DATA (${o?.n ?? 0} of ${o?.needed ?? 30} logged similar coins needed)`);
     for (const note of r.upside.notes) L.push(`<i>• ${esc(note)}</i>`);
   } else L.push(`${U} Not computable: ${esc(r.upside.reason)}`);
   L.push('');

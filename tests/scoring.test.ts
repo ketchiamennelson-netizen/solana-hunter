@@ -8,7 +8,7 @@ function features(over: Partial<ScoreFeatures> = {}): ScoreFeatures {
   const security = evaluateSecurity({ mint: MINT, rug: rug(), jup: jup(), market: market() });
   return {
     ageHours: 5, marketCap: 200_000, liquidityUsd: 50_000, liquidityChange1hPct: 2, vol1h: 30_000, vol24h: 300_000,
-    buys1h: 500, sells1h: 400, priceChange1h: 20, priceChange24h: 150, holderCount: 1500, holderChange1hPct: 5,
+    buys1h: 500, sells1h: 400, priceChange5m: 2, priceChange1h: 20, priceChange24h: 150, holderCount: 1500, holderChange1hPct: 5,
     organicBuyers1h: 40, netBuyers1h: 60, organicVolumeRatio1h: 0.33, organicScore: 70, paidPromotion: false, security,
     narrative: { name: 'TEST', stage: 'EARLY_EMERGING', catalystVerified: true, hasCatalyst: true, tokenRank: 1, tokenCount: 3, socialGrowthPct: 80, leaderShare: 0.5 },
     social: { mentions: 100, uniqueAuthors: 60, notableAuthors: 5, botSuspectRatio: 0.1 },
@@ -66,5 +66,26 @@ describe('scoring engine', () => {
     expect(classify(75)).toBe('MONITOR FOR CONFIRMATION');
     expect(classify(65)).toBe('WEAK OPPORTUNITY');
     expect(classify(40)).toBe('REJECT');
+  });
+});
+
+describe('spec v2 score shape', () => {
+  it('uses the v2 weights and gives security no points', async () => {
+    const { WEIGHTS } = await import('../src/engines/scoring.js');
+    expect(Object.values(WEIGHTS).reduce((a, b) => a + b, 0)).toBe(100);
+    const r = scoreToken(features());
+    expect(Object.keys(r.components)).not.toContain('security');
+    expect(r.components.onChain.max).toBe(20);
+    expect(r.components.smartMoney.max).toBe(20);
+  });
+  it('a vertical pump is never an early entry (anti-FOMO)', () => {
+    const r = scoreToken(features({ priceChange1h: 250 }));
+    expect(r.antiFomo).not.toBeNull();
+    expect(r.verdict).not.toBe('POSSIBLE EARLY ENTRY');
+  });
+  it('a WARNING security gate is never an early entry', () => {
+    const security = evaluateSecurity({ mint: MINT, rug: null, jup: jup(), market: market() });
+    expect(security.classification).toBe('WARNING');
+    expect(scoreToken(features({ security })).verdict).not.toBe('POSSIBLE EARLY ENTRY');
   });
 });

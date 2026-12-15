@@ -16,10 +16,8 @@ describe('upside calculator', () => {
   it('larger positions suffer more slippage', () => {
     expect(u.entrySlippagePct[100]).toBeGreaterThan(u.entrySlippagePct[20]);
   });
-  it('labels default bear/base/bull as assumptions without history, and calibrates with history', () => {
-    expect(u.notes.join()).toMatch(/ASSUMPTIONS/);
-    const h = computeUpside({ marketCap: 100_000, fdv: 100_000, priceUsd: 1, liquidityUsd: 20_000, feePct: 1, historical: { n: 40, p10: 0.05, p50: 0.7, p90: 4 } });
-    expect(h.cases.map((c) => c.multiple)).toEqual([0.05, 0.7, 4]);
+  it('never invents bear/base/bull multiples (odds come only from logged outcomes)', () => {
+    expect(u.cases).toEqual([]);
   });
   it('is unavailable without liquidity instead of inventing numbers', () => {
     expect(computeUpside({ marketCap: 100_000, fdv: null, priceUsd: null, liquidityUsd: null, feePct: 1 }).available).toBe(false);

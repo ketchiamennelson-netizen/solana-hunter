@@ -114,6 +114,8 @@ def market_weather():
             ps = [x for x in json.load(urllib.request.urlopen(r, timeout=20)).get('pairs') or []
                   if x.get('chainId') == 'solana' and (x.get('baseToken') or {}).get('address') == mint
                   and (x.get('quoteToken') or {}).get('symbol') in ('USDC', 'USDT')]
+            # Deepest pair that reports all three moves (a quiet pool can omit h1; a missing move is not a calm one).
+            ps = [x for x in ps if all(k in (x.get('priceChange') or {}) for k in ('h1', 'h6', 'h24'))]
             p = max(ps, key=lambda x: (x.get('liquidity') or {}).get('usd', 0))
             pc = p.get('priceChange') or {}
             ch[sym] = (float(p['priceUsd']), float(pc['h1']), float(pc['h6']), float(pc['h24']))
@@ -223,7 +225,8 @@ for b in blocks:
 rows.sort(reverse=True)
 top = ', '.join(f'{t} {s}' for s, t in rows[:5]) or 'none'
 outc = re.search(r'^Outcome tracking: .*$', text, re.M)
-print(f"exit={code} | {outc.group(0) if outc else 'Outcome tracking: not run'} | weather={weather}{f' (held back {held})' if held else ''} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | EARLY WATCH={early_new} | MOMENTUM={mom_new} | NEW NARRATIVE={fresh_new} | original ideas seen: {', '.join(fresh_best) or 'none'}")
+wg = re.search(r'^Wallet grading: .*proven: (.*)$', text, re.M)
+print(f"exit={code} | {outc.group(0) if outc else 'Outcome tracking: not run'} | wallets proven: {wg.group(1) if wg else 'not run'} | weather={weather}{f' (held back {held})' if held else ''} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | EARLY WATCH={early_new} | MOMENTUM={mom_new} | NEW NARRATIVE={fresh_new} | original ideas seen: {', '.join(fresh_best) or 'none'}")
 PY
 
 if [ "${CI:-}" = "true" ]; then
