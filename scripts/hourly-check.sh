@@ -88,7 +88,39 @@ def about(mint):
     if not (x or web or tg): lines.append('• ⚠️ No socials or website at all — nothing behind the coin but trading.')
     return '\n\n' + '\n'.join(lines)
 def finish(b, mint):
-    return f'CA (copy this exact address): {mint}\n\n' + b + about(mint) + '\n'
+    banner = '' if weather == 'CLEAR' else weather_msg + '\n\n'
+    return banner + f'CA (copy this exact address): {mint}\n\n' + b + about(mint) + '\n'
+
+def market_weather():
+    """Market weather from SOL and BTC (cbBTC on Solana) price moves, DexScreener deepest USDC/USDT pair.
+    STORM = dumping hard: NEW NARRATIVE and MOMENTUM calls are held back. RAINY = falling: warning on every alert.
+    If the check fails the weather is UNKNOWN and is treated as RAINY (a warning), never as CLEAR."""
+    ch = {}
+    for sym, mint in (('SOL', 'So11111111111111111111111111111111111111112'),
+                      ('BTC', 'cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij')):
+        try:
+            r = urllib.request.Request('https://api.dexscreener.com/latest/dex/tokens/' + mint, headers={'User-Agent': 'Mozilla/5.0'})
+            ps = [x for x in json.load(urllib.request.urlopen(r, timeout=20)).get('pairs') or []
+                  if x.get('chainId') == 'solana' and (x.get('baseToken') or {}).get('address') == mint
+                  and (x.get('quoteToken') or {}).get('symbol') in ('USDC', 'USDT')]
+            p = max(ps, key=lambda x: (x.get('liquidity') or {}).get('usd', 0))
+            pc = p.get('priceChange') or {}
+            ch[sym] = (float(p['priceUsd']), float(pc['h1']), float(pc['h6']), float(pc['h24']))
+        except Exception:
+            return 'UNKNOWN', 'MARKET WEATHER: ❔ UNKNOWN — could not check SOL/BTC prices. Treat the market as risky.'
+    sol, btc = ch['SOL'], ch['BTC']
+    fmt = lambda n, c: f"{n} ${c[0]:,.2f} (1h {c[1]:+.1f}% · 6h {c[2]:+.1f}% · 24h {c[3]:+.1f}%)"
+    moves = fmt('SOL', sol) + ' · ' + fmt('BTC', btc)
+    if sol[3] <= -8 or sol[1] <= -3 or btc[3] <= -7 or btc[1] <= -3:
+        return 'STORM', ('⛈️ MARKET WEATHER: STORM — the whole market is dumping hard right now. ' + moves +
+                         '\nMemecoins usually fall 2-5x harder than SOL. Very high risk: waiting is usually the better move. New-narrative and momentum calls are paused until it calms down.')
+    if sol[3] <= -4 or sol[2] <= -3 or sol[1] <= -1.5 or btc[3] <= -4 or btc[2] <= -3 or btc[1] <= -1.5:
+        return 'RAINY', ('🌧️ MARKET WEATHER: FALLING — SOL/BTC are dropping. ' + moves +
+                         '\nMemecoins usually fall harder than SOL when it drops. Higher risk than usual: consider waiting or using a smaller size.')
+    return 'CLEAR', '☀️ MARKET WEATHER: CALM — ' + moves
+weather, weather_msg = market_weather()
+open('market-weather.txt', 'w').write(weather_msg + '\n')
+held = 0
 rows, new, early_new, mom_new, fresh_new = [], 0, 0, 0, 0
 fresh_best = []
 def money(x):
@@ -160,17 +192,21 @@ for b in blocks:
              and lt and float(lt.group(2)) <= 24 and not crowded and not serial)
     if orig_ok and prior == 0: fresh_best.append(f"{tick.group(1).strip()} {s}")
     fkey = 'fresh:' + mint.group(1)
+    if fresh and weather == 'STORM' and fkey not in already and mint.group(1) not in already:
+        held += 1; fresh = False  # not recorded as sent: it can still be called once the market calms
     if fresh and fkey not in already and mint.group(1) not in already:
         (out / f'fresh-{mint.group(1)}.txt').write_text(finish(b, mint.group(1)))
         with sent.open('a') as f: f.write(fkey + '\n')
         fresh_new += 1
         continue
     mkey = 'momentum:' + mint.group(1)
+    if mom and weather == 'STORM' and mkey not in already and mint.group(1) not in already:
+        held += 1; mom = False
     if mom and mkey not in already and mint.group(1) not in already:
         (out / f'momentum-{mint.group(1)}.txt').write_text(finish(b, mint.group(1)))
         with sent.open('a') as f: f.write(mkey + '\n')
         mom_new += 1
 rows.sort(reverse=True)
 top = ', '.join(f'{t} {s}' for s, t in rows[:5]) or 'none'
-print(f"exit={code} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | EARLY WATCH={early_new} | MOMENTUM={mom_new} | NEW NARRATIVE={fresh_new} | original ideas seen: {', '.join(fresh_best) or 'none'}")
+print(f"exit={code} | weather={weather}{f' (held back {held})' if held else ''} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | EARLY WATCH={early_new} | MOMENTUM={mom_new} | NEW NARRATIVE={fresh_new} | original ideas seen: {', '.join(fresh_best) or 'none'}")
 PY
