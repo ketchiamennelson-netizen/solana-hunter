@@ -7,7 +7,12 @@ name: scan
 on:
   schedule:
     - cron: '*/15 * * * *'   # GitHub may start scheduled runs a few minutes late
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      test_message:
+        description: 'Send a test message to Telegram'
+        type: boolean
+        default: false
 
 concurrency:
   group: scan
@@ -52,6 +57,9 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
+          if [ "${{ inputs.test_message }}" = "true" ]; then
+            python3 scripts/send-alerts.py --hello "✅ Scanner connected: GitHub Actions can reach your Telegram. Scans run every 15 minutes; only coins scoring 80+ are sent."
+          fi
           case "${{ steps.scan.outputs.line }}" in
             exit=0*) python3 scripts/send-alerts.py ;;
             *) python3 scripts/send-alerts.py --warn "scan failed or produced no summary at $(date -u '+%H:%M UTC'). Check the GitHub Actions log." ; exit 1 ;;

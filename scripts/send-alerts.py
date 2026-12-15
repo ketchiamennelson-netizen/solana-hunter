@@ -47,6 +47,9 @@ def chunks(text: str):
 def main() -> None:
     if not TOKEN or not CHAT:
         raise SystemExit('TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set')
+    if len(sys.argv) > 2 and sys.argv[1] == '--hello':
+        send(sys.argv[2])
+        return
     if len(sys.argv) > 2 and sys.argv[1] == '--warn':
         send('⚠️ SCANNER WARNING: ' + sys.argv[2])
         return
