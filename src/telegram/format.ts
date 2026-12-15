@@ -56,7 +56,13 @@ export function formatAlert(r: ScoredResult, header = 'NEW TOKEN DISCOVERED.'): 
   L.push(`<b>DEVELOPER HOLDINGS:</b> ${sec.devPct === null ? `${U} UNKNOWN` : `${V} ${fmtPct(sec.devPct, 2)}`}`);
   L.push(`<b>MINT AUTHORITY:</b> ${authority(sec.mintAuthority)}`);
   L.push(`<b>FREEZE AUTHORITY:</b> ${authority(sec.freezeAuthority)}`);
-  L.push(`<b>LIQUIDITY STATUS:</b> ${sec.lpLockedPct === null ? `${U} LP lock/burn unverifiable` : `${V} ${sec.lpLockedPct.toFixed(0)}% LP locked/burned`}`, '');
+  L.push(`<b>LIQUIDITY STATUS:</b> ${sec.lpLockedPct === null ? (r.ctx.market?.bondingCurve ? `${V} on launchpad bonding curve (no LP yet)` : `${U} LP lock/burn unverifiable`) : `${V} ${sec.lpLockedPct.toFixed(0)}% LP locked/burned`}`);
+  const st = sec.sellTest;
+  L.push(`<b>SELL TEST (Jupiter quotes, nothing traded):</b> ${!st || st.status === 'unknown' ? `${U} could not run` : st.status === 'not_tradable' ? `${U} no Jupiter route yet` : st.status === 'no_sell_route' ? '⛔ buy route exists but NO sell route' : `${V} ${st.testSol} SOL in and straight back out loses ${st.roundTripLossPct?.toFixed(1)}%${st.venue ? ` (${esc(st.venue)})` : ''} — a sell route exists; this does not rule out every trap`}`);
+  L.push(`<b>LINKED WALLET GROUPS (bundles):</b> ${sec.insiderNetworks === null ? `${U} UNKNOWN` : sec.insiderNetworks === 0 ? `${V} none detected by RugCheck` : `${V} ${sec.insiderNetworks} group(s) holding ~${fmtPct(sec.bundleClusterPct ?? null)}`}`);
+  L.push(`<b>EARLY SNIPER CHECK:</b> ${U} NOT CHECKED (needs paid/keyed blockchain data)`);
+  const dv = r.ctx.developer;
+  L.push(`<b>CREATOR HISTORY:</b> ${!dv || dv.riskLevel === 'unknown' ? `${U} UNKNOWN` : `${dv.riskLevel.toUpperCase()} risk${dv.tokensLaunched !== null ? ` · ${dv.tokensLaunched} tokens launched` : ''}${dv.notes.length ? ` · ${esc(dv.notes.join('; '))}` : ''}`}`, '');
   L.push(`<b>NARRATIVE:</b> ${n ? `${esc(n.name)}${n.catalyst ? ` — catalyst: ${esc(n.catalyst)} ${n.catalystVerified ? '(corroborated)' : '(UNVERIFIED hypothesis)'}` : ''}` : `${U} No narrative cluster identified`}`);
   L.push(`<b>NARRATIVE STAGE:</b> ${n ? `${n.stage.replace(/_/g, ' ')} (${n.tokenCount} tokens; this is #${n.tokenRank ?? '?'} by launch)` : `${U} UNKNOWN`}`);
   L.push(`<b>SOCIAL ATTENTION:</b> ${r.social ? `${V} X: ${r.social.mentions} recent posts, ${r.social.uniqueAuthors} unique authors, ${r.social.notableAuthors} notable, ${(r.social.botSuspectRatio * 100).toFixed(0)}% bot-suspect` : `${U} UNAVAILABLE (no X API data) — on-chain proxy: Jupiter organic score ${j?.organicScore !== undefined ? j.organicScore.toFixed(0) : 'UNKNOWN'}`}`);

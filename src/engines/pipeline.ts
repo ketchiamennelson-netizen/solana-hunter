@@ -2,6 +2,7 @@ import { query } from '../db/pool.js';
 import { redis } from '../queue/connection.js';
 import { collectMarket } from './market.js';
 import { rugcheck, type RcReport } from '../providers/rugcheck.js';
+import { runSellTest, type SellTest } from './sellTest.js';
 import { safe } from '../lib/http.js';
 import { evaluateSecurity, type SecurityResult } from './security.js';
 import { investigateDeveloper, type DeveloperReport } from './developer.js';
@@ -26,6 +27,7 @@ export interface Ctx {
   rugAvailable?: boolean;
   security?: SecurityResult;
   developer?: DeveloperReport;
+  sellTest?: SellTest | null;
 }
 
 const key = (mint: string) => `ctx:${mint}`;
@@ -57,11 +59,15 @@ export async function stepSecurity(ctx: Ctx) {
 }
 
 export async function stepDeveloper(ctx: Ctx) {
+  // Honeypot test: quotes only. Skipped when security already rejected the token (saves the rate-limited quote API).
+  ctx.sellTest = ctx.security?.classification === 'REJECT' ? undefined : await runSellTest(ctx.mint);
   ctx.developer = await investigateDeveloper(ctx.mint, ctx.rug ?? null, ctx.jup ?? null);
   // Our own evidence of a serial rugger is a critical finding even if RugCheck missed it.
   ctx.security = evaluateSecurity({
     mint: ctx.mint, rug: ctx.rug ?? null, jup: ctx.jup ?? null, market: ctx.market ?? null, prev: await previousSecurity(ctx.mint),
     devRugHistory: ctx.developer.riskLevel === 'critical' ? true : ctx.developer.rugHistory,
+    devRisk: { level: ctx.developer.riskLevel, notes: ctx.developer.notes },
+    sellTest: ctx.security?.classification === 'REJECT' && ctx.sellTest === undefined ? undefined : ctx.sellTest ?? null,
   });
   return ctx;
 }

@@ -37,3 +37,13 @@ export const jupiter = {
     return out;
   },
 };
+
+// Swap QUOTES only (read-only price lookups). This system never builds, signs or sends a swap.
+registerProvider('jupiter_quote', { rps: 0.5, burst: 2 });
+export interface JupQuote { inAmount: string; outAmount: string; priceImpactPct: string; routePlan?: { swapInfo?: { label?: string } }[] }
+export const SOL_MINT = 'So11111111111111111111111111111111111111112';
+/** Returns null on "no route / not tradable" (HTTP 400), throws when the API itself is unavailable. */
+export const jupiterQuote = (inputMint: string, outputMint: string, amount: string, slippageBps = 2000) =>
+  requestJson<JupQuote>('jupiter_quote',
+    `https://lite-api.jup.ag/swap/v1/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amount}&slippageBps=${slippageBps}`,
+    { okStatuses: [400] });

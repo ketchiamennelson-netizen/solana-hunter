@@ -1,6 +1,7 @@
 import type { RcReport } from '../providers/rugcheck.js';
 import type { JupToken } from '../providers/jupiter.js';
 import type { AggregatedMarket } from '../providers/dexscreener.js';
+import type { SellTest } from './sellTest.js';
 
 export type SecurityClass = 'PASS' | 'WARNING' | 'REJECT';
 
@@ -11,6 +12,8 @@ export interface SecurityInput {
   market: AggregatedMarket | null;
   prev?: { devPct: number | null; liquidityUsd: number | null; top10Pct: number | null } | null;
   devRugHistory?: boolean | null; // from developer engine
+  devRisk?: { level: string; notes: string[] } | null; // from developer engine
+  sellTest?: SellTest | null;     // undefined = not run yet; null = could not run (UNKNOWN)
 }
 
 export interface HolderView { address: string; owner: string; pct: number; insider: boolean }
@@ -35,6 +38,8 @@ export interface SecurityResult {
   unknowns: string[];
   checks: Record<string, 'ok' | 'issue' | 'unknown'>;
   holders: HolderView[];   // non-pool top holders
+  sellTest?: SellTest | null;
+  bundleClusterPct?: number | null;
 }
 
 const TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
@@ -223,8 +228,26 @@ export function evaluateSecurity(input: SecurityInput): SecurityResult {
   }
   if (jup?.audit?.isSus) warnings.push('Jupiter flags this token as suspicious');
 
+  // ---------- Sell test (Jupiter buy + sell QUOTES; nothing is traded) ----------
+  if (input.sellTest !== undefined) {
+    const t = input.sellTest;
+    if (!t || t.status === 'unknown') { unknowns.push('Sell test could not run (Jupiter quote API unavailable)'); checks.sellTest = 'unknown'; }
+    else if (t.status === 'not_tradable') { unknowns.push('Jupiter has no route for this token yet — sell test not possible'); checks.sellTest = 'unknown'; }
+    else if (t.status === 'no_sell_route') { critical.push('Jupiter can quote a BUY but finds NO route to SELL — honeypot pattern'); checks.sellTest = 'issue'; }
+    else {
+      const loss = t.roundTripLossPct ?? 0;
+      checks.sellTest = 'ok';
+      if (loss >= 40) { critical.push(`Sell test: buying then selling ${t.testSol} SOL would lose ${loss.toFixed(0)}% — hidden tax or no real exit`); checks.sellTest = 'issue'; }
+      else if (loss >= 15) { warnings.push(`Sell test: a ${t.testSol} SOL round trip loses ${loss.toFixed(0)}% to fees/tax/price impact`); checks.sellTest = 'issue'; }
+    }
+  }
+
+  // ---------- Developer / deployer history ----------
+  if (input.devRisk && (input.devRisk.level === 'high' || input.devRisk.level === 'critical'))
+    for (const n of input.devRisk.notes) warnings.push(`Developer: ${n}`);
+
   // ---------- Classification ----------
-  const required = ['mintAuthority', 'freezeAuthority', 'holders', 'liquidity', 'developer'];
+  const required = ['mintAuthority', 'freezeAuthority', 'holders', 'liquidity', 'developer', ...(input.sellTest !== undefined ? ['sellTest'] : [])];
   const missingRequired = required.some((k) => checks[k] === 'unknown' || checks[k] === undefined);
   const classification: SecurityClass = critical.length ? 'REJECT' : warnings.length || unknowns.length || missingRequired ? 'WARNING' : 'PASS';
 
@@ -232,5 +255,6 @@ export function evaluateSecurity(input: SecurityInput): SecurityResult {
     classification, mintAuthority, freezeAuthority, tokenProgram, extensions, transferFeePct, lpLockedPct,
     top10Pct, top20Pct, topHolderPct, devPct, insiderPct, insiderNetworks: networks?.length ?? null,
     rugcheckScore: rug?.score_normalised ?? null, critical, warnings, unknowns, checks, holders,
+    sellTest: input.sellTest, bundleClusterPct: clusterPct,
   };
 }

@@ -47,13 +47,17 @@ export async function investigateDeveloper(mint: string, rug: RcReport | null, j
     if (linkedCreators >= 2) notes.push(`funder ${fundingSource.slice(0, 6)}… also funded ${linkedCreators} other token creators (serial launcher pattern)`);
   }
 
-  if (tokensLaunched !== null && tokensLaunched > 20) notes.push(`creator has launched ${tokensLaunched} tokens (serial launcher)`);
+  // An address with thousands of launches is a shared launch service/bot, not one person's track record.
+  const sharedLauncher = tokensLaunched !== null && tokensLaunched > 5_000;
+  if (sharedLauncher) notes.push(`creator address is a shared launch service (${tokensLaunched} launches) — the real creator's history is unknown`);
+  else if (tokensLaunched !== null && tokensLaunched > 20) notes.push(`creator has launched ${tokensLaunched} tokens (serial launcher)`);
   if (seen.rugged > 0) notes.push(`${seen.rugged} of ${seen.n} tokens by this creator observed by this system died/rugged`);
   if (rugHistory) notes.push('RugCheck: creator has history of rugged tokens');
 
   let riskLevel: DeveloperReport['riskLevel'] = 'low';
   if (rugHistory || seen.rugged >= 2) riskLevel = 'critical';
-  else if ((tokensLaunched ?? 0) > 20 || linkedCreators >= 2 || seen.rugged === 1) riskLevel = 'high';
+  else if ((!sharedLauncher && (tokensLaunched ?? 0) > 20) || linkedCreators >= 2 || seen.rugged === 1) riskLevel = 'high';
+  else if (sharedLauncher) riskLevel = 'unknown';
   else if ((tokensLaunched ?? 0) > 5) riskLevel = 'medium';
   else if (rugHistory === null && tokensLaunched === null) riskLevel = 'unknown';
 

@@ -70,3 +70,27 @@ describe('security engine', () => {
     expect(r.classification).toBe('REJECT');
   });
 });
+
+describe('sell test (Jupiter quote honeypot check)', () => {
+  const st = (o: Partial<import('../src/engines/sellTest.js').SellTest>) =>
+    ({ status: 'ok', testSol: 0.1, roundTripLossPct: 3, buyImpactPct: 1, sellImpactPct: 1, venue: 'Pump.fun', ...o }) as import('../src/engines/sellTest.js').SellTest;
+  const base = () => ({ mint: MINT, rug: rug(), jup: jup(), market: market() });
+
+  it('buy route without sell route is REJECT', () => {
+    const r = evaluateSecurity({ ...base(), sellTest: st({ status: 'no_sell_route', roundTripLossPct: null }) });
+    expect(r.classification).toBe('REJECT');
+  });
+  it('round trip losing 40%+ is REJECT', () => {
+    expect(evaluateSecurity({ ...base(), sellTest: st({ roundTripLossPct: 55 }) }).classification).toBe('REJECT');
+  });
+  it('a sell test that could not run is never PASS', () => {
+    const r = evaluateSecurity({ ...base(), sellTest: null });
+    expect(r.classification).not.toBe('PASS');
+    expect(r.checks.sellTest).toBe('unknown');
+  });
+  it('a normal round trip keeps the check ok', () => {
+    const r = evaluateSecurity({ ...base(), sellTest: st({ roundTripLossPct: 4 }) });
+    expect(r.checks.sellTest).toBe('ok');
+    expect(r.critical.some((c) => c.includes('Sell test'))).toBe(false);
+  });
+});
