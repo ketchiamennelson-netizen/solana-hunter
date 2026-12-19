@@ -1,4 +1,6 @@
 # Scans Solana for new memecoins every 15 minutes and sends 80+ alerts to Telegram.
+# GitHub skips most frequent scheduled runs on free accounts, so each run stays up and scans every 15 minutes for
+# about 5.5 hours (scripts/ci-loop.sh); the hourly trigger queues the next run behind it.
 # Research only: nothing here buys, sells, swaps or signs anything.
 # Secrets (repository Settings > Secrets and variables > Actions):
 #   DATABASE_URL, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
@@ -8,7 +10,7 @@ name: scan
 
 on:
   schedule:
-    - cron: '*/15 * * * *'   # GitHub may start scheduled runs a few minutes late
+    - cron: '7 * * * *'   # hourly trigger; a run already in progress keeps going and the new one waits
   workflow_dispatch:
     inputs:
       test_message:
@@ -26,7 +28,7 @@ permissions:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 350
     services:
       redis:
         image: redis:7
@@ -46,33 +48,17 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Ensure psql
         run: command -v psql || (sudo apt-get update -q && sudo apt-get install -yq postgresql-client)
-      - name: Scan
-        id: scan
-        run: |
-          line=$(bash scripts/hourly-check.sh 2>&1 | grep '^exit=' || true)
-          echo "$line"
-          echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          echo "line=$line" >> "$GITHUB_OUTPUT"
-          ls alerts-to-send/
-      - name: Send alerts
+      - name: Test message
+        if: ${{ inputs.test_message }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          # Passed as data, never pasted into the script: the line contains coin names that anyone can choose.
-          LINE: ${{ steps.scan.outputs.line }}
-          PAUSED: ${{ vars.ALERTS_PAUSED }}
-          TEST_MESSAGE: ${{ inputs.test_message }}
         run: |
-          if [ "$TEST_MESSAGE" = "true" ]; then
-            python3 scripts/send-alerts.py --hello "✅ Scanner connected: GitHub Actions can reach your Telegram. Scans run every 15 minutes; only coins scoring 80+ are sent."
-          fi
-          python3 scripts/ops.py record-run "$LINE" || echo "could not record run"
-          case "$LINE" in
-            exit=0*)
-              if [ "$PAUSED" = "true" ]; then
-                echo "stop switch on: alerts not sent"; mkdir -p alerts-sent; mv alerts-to-send/*.txt alerts-sent/ 2>/dev/null || true
-              else
-                python3 scripts/send-alerts.py
-              fi ;;
-            *) python3 scripts/send-alerts.py --warn "scan failed or produced no summary at $(date -u '+%H:%M UTC'). Check the GitHub Actions log." ; exit 1 ;;
-          esac
+          python3 scripts/send-alerts.py --hello "✅ Scanner connected: GitHub Actions can reach your Telegram. Scans run every 15 minutes; only coins scoring 80+ are sent."
+      - name: Scan every 15 minutes
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PAUSED: ${{ vars.ALERTS_PAUSED }}
+          LOOP_SECONDS: ${{ github.event_name == 'workflow_dispatch' && '600' || '19800' }}
+        run: bash scripts/ci-loop.sh
