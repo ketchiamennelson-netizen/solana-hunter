@@ -1,6 +1,6 @@
 # Scans Solana for new memecoins every 15 minutes and sends 80+ alerts to Telegram.
 # GitHub skips most frequent scheduled runs on free accounts, so each run stays up and scans every 15 minutes for
-# about 5.5 hours (scripts/ci-loop.sh); the hourly trigger queues the next run behind it.
+# about 5.5 hours (scripts/ci-loop.sh), then starts the next run itself; the hourly trigger is a backup.
 # Research only: nothing here buys, sells, swaps or signs anything.
 # Secrets (repository Settings > Secrets and variables > Actions):
 #   DATABASE_URL, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
@@ -17,6 +17,10 @@ on:
         description: 'Send a test message to Telegram'
         type: boolean
         default: false
+      quick:
+        description: 'One scan only (for testing); does not start the next run'
+        type: boolean
+        default: false
 
 concurrency:
   group: scan
@@ -24,6 +28,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write   # only to start the next scan run when this one ends
 
 jobs:
   scan:
@@ -60,5 +65,15 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           PAUSED: ${{ vars.ALERTS_PAUSED }}
-          LOOP_SECONDS: ${{ github.event_name == 'workflow_dispatch' && '600' || '19800' }}
+          LOOP_SECONDS: ${{ inputs.quick && '600' || '19800' }}
         run: bash scripts/ci-loop.sh
+      # GitHub's scheduler skipped hours at a time, so each run starts the next one (queued behind it by the
+      # concurrency group). The hourly schedule above stays as a backup if this chain ever breaks.
+      - name: Start next scan run
+        if: ${{ !cancelled() && !inputs.quick }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -sf -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/scan.yml/dispatches" \
+            -d '{"ref":"main"}' && echo "next run requested" || echo "could not request next run (hourly schedule is the backup)"
