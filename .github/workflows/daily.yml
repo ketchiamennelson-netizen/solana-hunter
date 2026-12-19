@@ -30,7 +30,8 @@ jobs:
       - name: Ensure psql
         run: command -v psql || (sudo apt-get update -q && sudo apt-get install -yq postgresql-client)
       - name: Daily report
-        run: python3 scripts/ops.py daily-report
+        # The scan loop normally sends it at about 05:13 UTC; this late-running backup sends only if it has not gone out.
+        run: python3 scripts/ops.py daily-report ${{ github.event_name == 'schedule' && '--if-due' || '' }}
       - name: Trade log CSV
         run: |
           if [ "${{ inputs.send_csv }}" = "true" ] || [ "$(date -u +%d)" = "01" ]; then python3 scripts/ops.py trades-csv; else echo "not the 1st"; fi

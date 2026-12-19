@@ -22,6 +22,7 @@ while :; do
       fi ;;
     *) python3 scripts/send-alerts.py --warn "scan failed or produced no summary at $(date -u '+%H:%M UTC'). Check the GitHub Actions log." || true ;;
   esac
+  python3 scripts/ops.py daily-report --if-due || echo "daily report failed"
   NOW=$(date +%s)
   [ $((NOW - START + INTERVAL)) -ge "$MAX_SECONDS" ] && break
   SLEEP=$((INTERVAL - (NOW - T0)))

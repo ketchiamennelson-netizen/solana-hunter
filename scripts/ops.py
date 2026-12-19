@@ -5,7 +5,7 @@ Needs DATABASE_URL (and TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID to send). Uses the
 
 Usage:
   python3 scripts/ops.py record-run "<summary line>"   # after each scan: log it, warn on data-source outages
-  python3 scripts/ops.py daily-report                   # send the daily report to Telegram
+  python3 scripts/ops.py daily-report [--if-due]        # send the daily report (--if-due: once a day, from 05:13 UTC)
   python3 scripts/ops.py log-trade                      # read trade fields from the workflow_dispatch event (never from argv/env, so they stay out of public logs)
   python3 scripts/ops.py trades-csv                     # send trades.csv + gains.csv (FIFO, ZAR) to Telegram
 
@@ -114,8 +114,16 @@ def fmt_usd(v) -> str:
     return f'${v / 1e6:.2f}M' if v >= 1e6 else f'${v / 1e3:.1f}K' if v >= 1e3 else f'${v:,.0f}'
 
 
-def daily_report():
+def daily_report(if_due: bool = False):
     ensure_tables()
+    sql("CREATE TABLE IF NOT EXISTS daily_reports (day DATE PRIMARY KEY, sent_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+    if if_due:
+        # Called after every scan: send once per day, from 05:13 UTC (about 07:13 South Africa time).
+        now = dt.datetime.now(dt.timezone.utc)
+        if (now.hour, now.minute) < (5, 13):
+            return
+        if sql("SELECT 1 FROM daily_reports WHERE day = (now() AT TIME ZONE 'UTC')::date"):
+            return
     today = dt.datetime.now(dt.timezone.utc)
     L = [f'📊 DAILY REPORT — {today:%d %b %Y} (last 24 hours)', '']
     L.append('🛑 ALERTS ARE PAUSED (stop switch is on). Scans still run and log data.' if PAUSED
@@ -198,6 +206,7 @@ def daily_report():
     L.append('')
     L.append('Research only. Nothing here is a guarantee; most new coins fail. No trade is ever made for you.')
     send('\n'.join(L))
+    sql("INSERT INTO daily_reports (day) VALUES ((now() AT TIME ZONE 'UTC')::date) ON CONFLICT DO NOTHING")
     print('daily report sent')
 
 
@@ -365,7 +374,7 @@ if __name__ == '__main__':
     if cmd == 'record-run' and len(sys.argv) > 2:
         record_run(sys.argv[2])
     elif cmd == 'daily-report':
-        daily_report()
+        daily_report(if_due='--if-due' in sys.argv)
     elif cmd == 'log-trade':
         log_trade()
     elif cmd == 'trades-csv':
