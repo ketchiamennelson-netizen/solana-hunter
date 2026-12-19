@@ -60,6 +60,10 @@ export function jupMetrics(j: JupToken): FilterMetrics {
  * Jupiter trending/organic/traded rankings, DexScreener new token profiles and boosts.
  * Also re-checks previously-seen young tokens that have now matured into the age window.
  */
+const RECHECK_SLOTS = 3;
+const RECHECK_MIN_MS = 60 * 60_000;
+const RECHECK_MIN_SCORE = 30;
+
 export async function discoverySweep(s: Settings, maxCandidates: number) {
   const sources: Record<string, string[]> = {};
   const note = (src: string, mints: string[]) => { for (const m of mints) (sources[m] ??= []).push(src); };
@@ -97,7 +101,7 @@ export async function discoverySweep(s: Settings, maxCandidates: number) {
   const fetched = missing.length ? (await safe(() => jupiter.byMints(missing), 'jup byMints')) ?? [] : [];
   for (const t of fetched) jupMap.set(t.id, t);
 
-  const candidates: { mint: string; priority: number; misses: string[]; early: boolean }[] = [];
+  const candidates: { mint: string; priority: number; misses: string[]; early: boolean; seenBefore: boolean }[] = [];
   let filtered = 0;
   for (const mint of allMints) {
     const j = jupMap.get(mint);
@@ -120,8 +124,12 @@ export async function discoverySweep(s: Settings, maxCandidates: number) {
         s1 ? (s1.buyVolume ?? 0) + (s1.sellVolume ?? 0) : null, s24 ? (s24.buyVolume ?? 0) + (s24.sellVolume ?? 0) : null,
         s1?.numBuys ?? null, s1?.numSells ?? null, s1?.priceChange ?? null, j.holderCount ?? null, s1?.holderChange ?? null,
         s1?.numOrganicBuyers ?? null, s1?.numNetBuyers ?? null, j.organicScore ?? null]);
-    const already = (await query<{ status: string; last_analysed_at: Date | null }>('SELECT status, last_analysed_at FROM tokens WHERE mint=$1', [mint]))[0];
-    if (already?.last_analysed_at && Date.now() - new Date(already.last_analysed_at).getTime() < 20 * 60_000) continue;
+    const already = (await query<{ status: string; last_analysed_at: Date | null; latest_score: number | null }>(
+      'SELECT status, last_analysed_at, latest_score FROM tokens WHERE mint=$1', [mint]))[0];
+    const seenBefore = !!already?.last_analysed_at;
+    // Re-checks: at most hourly, and only for coins that already looked half-decent (they may cross the WATCH line).
+    if (seenBefore && Date.now() - new Date(already!.last_analysed_at!).getTime() < RECHECK_MIN_MS) continue;
+    if (seenBefore && Number(already!.latest_score ?? 0) < RECHECK_MIN_SCORE) continue;
     if (already && ['rejected', 'dead'].includes(already.status)) continue;
     const fr = applyFilters(jupMetrics(j), s);
     if (!fr.pass) {
@@ -131,13 +139,22 @@ export async function discoverySweep(s: Settings, maxCandidates: number) {
       continue;
     }
     const priority = (j.organicScore ?? 0) + Math.min(50, (j.stats1h?.numOrganicBuyers ?? 0)) + (sources[mint].length - 1) * 5;
-    candidates.push({ mint, priority, misses: fr.misses, early: (j.mcap ?? Infinity) <= 30_000 });
+    candidates.push({ mint, priority, misses: fr.misses, early: (j.mcap ?? Infinity) <= 30_000, seenBefore });
   }
   candidates.sort((a, b) => b.priority - a.priority);
   // Spec v2: find coins early. Half the slots go to the best candidates still at or under $30K market cap,
   // which the organic-score priority would otherwise crowd out with bigger, busier coins.
-  const earlyPick = candidates.filter((c) => c.early).slice(0, Math.ceil(maxCandidates / 2));
-  const rest = candidates.filter((c) => !earlyPick.includes(c)).slice(0, maxCandidates - earlyPick.length);
+  // New coins first: re-checks of coins already analysed get at most RECHECK_SLOTS places, so the same popular coins
+  // do not crowd out fresh ones (seen 19 Dec: the same 4-5 coins filled most slots in every scan).
+  const rechecks = candidates.filter((c) => c.seenBefore).slice(0, Math.min(RECHECK_SLOTS, maxCandidates));
+  const fresh = candidates.filter((c) => !c.seenBefore);
+  const freshSlots = maxCandidates - Math.min(rechecks.length, RECHECK_SLOTS);
+  const earlyPick = fresh.filter((c) => c.early).slice(0, Math.ceil(freshSlots / 2));
+  const freshRest = fresh.filter((c) => !earlyPick.includes(c)).slice(0, freshSlots - earlyPick.length);
+  // Unused fresh slots go to further re-checks rather than staying empty.
+  const spare = maxCandidates - earlyPick.length - freshRest.length - rechecks.length;
+  const moreRechecks = spare > 0 ? candidates.filter((c) => c.seenBefore && !rechecks.includes(c)).slice(0, spare) : [];
+  const rest = [...freshRest, ...rechecks, ...moreRechecks];
   const chosen = [...earlyPick, ...rest];
   logger.info({ seen: allMints.length, filtered, candidates: candidates.length, chosen: chosen.length }, 'discovery sweep');
   return { seen: allMints.length, filtered, chosen };
