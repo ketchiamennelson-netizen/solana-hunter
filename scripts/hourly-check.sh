@@ -140,14 +140,36 @@ def money(x):
     m = re.match(r'\$([\d.]+)([KMB]?)', x or '')
     return float(m.group(1)) * {'':1,'K':1e3,'M':1e6,'B':1e9}[m.group(2)] if m else 0.0
 EARLY_MIN, EARLY_MAX_AGE = 60, 12.0
+WATCH_MIN = int(__import__('os').environ.get('WATCH_MIN', '50'))
+watch_new = 0
+def short_watch(b, mint):
+    """A short WATCH message: the key facts, the risks found, and the links. Built only from the scan's own report."""
+    pick = lambda label: (m.group(1).strip() if (m := re.search(r'^' + label + r': (.*)$', b, re.M)) else 'UNKNOWN')
+    L = [f"👀 WATCH: {pick('TOKEN NAME')} ({pick('TICKER')})", '',
+         'Watch only, NOT a buy signal. It passed every security check and scored ' + pick('OPPORTUNITY SCORE').split(' — ')[0]
+         + ' (alerts need 80). Most new coins still fail.', '',
+         f"Market cap: {pick('CURRENT MARKET CAP')}", f"Liquidity: {pick('LIQUIDITY')}",
+         f"Age: {pick('LAUNCH TIME')}", f"Holders: {pick('HOLDER COUNT')}",
+         f"Sell test: {pick('SELL TEST [(]Jupiter quotes, nothing traded[)]')}",
+         f"Creator: {pick('CREATOR HISTORY')}", '']
+    good = [l for l in b.splitlines() if l.startswith('• ') and re.search(r' \d+(\.\d+)?/\d+:', l)]
+    if good:
+        L.append('Score parts:'); L += good; L.append('')
+    risks = [l for l in b.splitlines() if l[:2] in ('⚠️', '❔', '👤') or l.startswith('⚠')]
+    L.append('Risks found:' if risks else 'Risks found: none by these checks (not a guarantee)')
+    L += risks[:8]
+    for extra in ('COPYCAT WARNING', 'ORIGINALITY'):
+        m = re.search(r'^.*' + extra + r'.*$', b, re.M)
+        if m: L += ['', m.group(0)]
+    return finish('\n'.join(L), mint)
 FRESH_MIN = int(__import__('os').environ.get('FRESH_MIN', '50'))
 for b in blocks:
     b = '\n'.join(l for l in b.splitlines() if not l.startswith('{"level"')).strip()
-    sc = re.search(r'OPPORTUNITY SCORE: (\d+)/100.*', b); mint = re.search(r'MINT ADDRESS: (\S+)', b)
-    tick = re.search(r'TICKER: (.*)', b); sec = re.search(r'SECURITY CLASSIFICATION: \S+ (\w+)', b)
+    sc = re.search(r'OPPORTUNITY SCORE: ([\d.]+)/100.*', b); mint = re.search(r'MINT ADDRESS: (\S+)', b)
+    tick = re.search(r'TICKER: (.*)', b); sec = re.search(r'SECURITY (?:GATE|CLASSIFICATION): \S+ (\w+)', b)
     verdict = re.search(r'FINAL VERDICT: (.*)', b)
     if not (sc and mint): continue
-    s = int(sc.group(1)); rows.append((s, tick.group(1).strip() if tick else '?'))
+    s = round(float(sc.group(1))); rows.append((s, tick.group(1).strip() if tick else '?'))
     name = re.search(r'TOKEN NAME: (.*)', b); lt = re.search(r'LAUNCH TIME: \S+ (\d{4}-\d\d-\d\d \d\d:\d\d) UTC \(([\d.]+)h ago\)', b)
     prior = later = leader = None; orig_ok = False; copycat = False
     if name and tick and lt:
@@ -215,6 +237,17 @@ for b in blocks:
         with sent.open('a') as f: f.write(fkey + '\n')
         fresh_new += 1
         continue
+    # WATCH (user choice, 19 Dec): security gate PASS and score 50+. Watch only, never a buy signal; once per coin.
+    serial_w = launches and 50 <= int(launches.group(1)) < 5_000
+    wkey = 'watch:' + mint.group(1)
+    watch = (not copycat and sec and sec.group(1) == 'PASS' and s >= WATCH_MIN and 'ANTI-FOMO:' not in b and not serial_w)
+    if watch and weather == 'STORM' and wkey not in already and mint.group(1) not in already:
+        held += 1; watch = False  # not recorded: can still be sent once the market calms
+    if watch and wkey not in already and mint.group(1) not in already:
+        (out / f'watch-{mint.group(1)}.txt').write_text(short_watch(b, mint.group(1)))
+        with sent.open('a') as f: f.write(wkey + '\n')
+        watch_new += 1
+        continue
     mkey = 'momentum:' + mint.group(1)
     if mom and weather == 'STORM' and mkey not in already and mint.group(1) not in already:
         held += 1; mom = False
@@ -226,7 +259,7 @@ rows.sort(reverse=True)
 top = ', '.join(f'{t} {s}' for s, t in rows[:5]) or 'none'
 outc = re.search(r'^Outcome tracking: .*$', text, re.M)
 wg = re.search(r'^Wallet grading: .*proven: (.*)$', text, re.M)
-print(f"exit={code} | {outc.group(0) if outc else 'Outcome tracking: not run'} | wallets proven: {wg.group(1) if wg else 'not run'} | weather={weather}{f' (held back {held})' if held else ''} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | EARLY WATCH={early_new} | MOMENTUM={mom_new} | NEW NARRATIVE={fresh_new} | original ideas seen: {', '.join(fresh_best) or 'none'}")
+print(f"exit={code} | {outc.group(0) if outc else 'Outcome tracking: not run'} | wallets proven: {wg.group(1) if wg else 'not run'} | weather={weather}{f' (held back {held})' if held else ''} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | WATCH={watch_new} | EARLY WATCH={early_new} | MOMENTUM={mom_new} | NEW NARRATIVE={fresh_new} | original ideas seen: {', '.join(fresh_best) or 'none'}")
 PY
 
 if [ "${CI:-}" = "true" ]; then

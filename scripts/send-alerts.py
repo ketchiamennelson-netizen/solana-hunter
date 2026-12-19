@@ -3,6 +3,7 @@
 Reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from the environment (GitHub secrets), never from files.
 Each alert: prefix + report (split into chunks under 3,800 characters) + DexScreener link,
 then one message with only the mint address. Sent files move to alerts-sent/.
+WATCH files (watch-*.txt) are sent as a short message without the 80+ heading.
 Usage: python3 scripts/send-alerts.py [--warn "text"]
 """
 import json, os, pathlib, sys, time, urllib.parse, urllib.request
@@ -57,6 +58,15 @@ def main() -> None:
     done.mkdir(exist_ok=True)
     for f in sorted(out.glob('*.txt')):
         mint = f.stem.split('-')[-1]
+        if f.name.startswith('watch-'):  # short WATCH message (score 50+, security PASS): no 80+ heading
+            text = f.read_text(encoding='utf-8').strip()
+            for p in chunks(text):
+                send(p.strip())
+            send(f'DexScreener: https://dexscreener.com/solana/{mint}')
+            send(mint)
+            f.rename(done / f.name)
+            print(f'sent {f.name}')
+            continue
         parts = chunks(f.read_text(encoding='utf-8'))
         n = len(parts)
         for i, p in enumerate(parts, 1):
