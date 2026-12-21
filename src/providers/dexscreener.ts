@@ -29,11 +29,11 @@ export const dexscreener = {
   latestBoosts: () => requestJson<DsProfile[]>('dexscreener', `${BASE}/token-boosts/latest/v1`),
   topBoosts: () => requestJson<DsProfile[]>('dexscreener', `${BASE}/token-boosts/top/v1`),
   /** Up to 30 mints per call. Returns all Solana pairs for those tokens. */
-  async pairsForTokens(mints: string[]): Promise<DsPair[]> {
+  async pairsForTokens(mints: string[], chain = 'solana'): Promise<DsPair[]> {
     const out: DsPair[] = [];
     for (let i = 0; i < mints.length; i += 30) {
       const chunk = mints.slice(i, i + 30);
-      const r = await requestJson<DsPair[]>('dexscreener', `${BASE}/tokens/v1/solana/${chunk.join(',')}`);
+      const r = await requestJson<DsPair[]>('dexscreener', `${BASE}/tokens/v1/${chain}/${chunk.join(',')}`);
       if (r) out.push(...r);
     }
     return out;
@@ -42,8 +42,10 @@ export const dexscreener = {
 };
 
 /** Aggregate a token's pairs: primary pair = deepest liquidity; liquidity/volume summed across pools where token is base. */
-export function aggregatePairs(mint: string, pairs: DsPair[]) {
-  const own = pairs.filter((p) => p.chainId === 'solana' && p.baseToken.address === mint);
+export function aggregatePairs(mint: string, pairs: DsPair[], chain = 'solana') {
+  // EVM addresses are case-insensitive (DexScreener returns checksummed ones); Solana mints are case-sensitive.
+  const same = (a: string) => (chain === 'solana' ? a === mint : a.toLowerCase() === mint.toLowerCase());
+  const own = pairs.filter((p) => p.chainId === chain && same(p.baseToken.address));
   if (!own.length) return null;
   own.sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0));
   const primary = own[0];

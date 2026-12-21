@@ -89,14 +89,14 @@ export async function stepSmartMoney(ctx: Ctx) {
  * Peaks are only known at measured checkpoints, so hit rates are a floor, not an exact figure.
  */
 export const MIN_BASE_RATE_SAMPLE = 30;
-async function targetOdds(score: number): Promise<TargetOdds> {
+export async function targetOdds(score: number, chain = 'solana'): Promise<TargetOdds> {
   const r = (await query<any>(`SELECT count(*)::int n,
       count(*) FILTER (WHERE peak_price >= entry_price*2)::int x2,
       count(*) FILTER (WHERE peak_price >= entry_price*5)::int x5,
       count(*) FILTER (WHERE peak_price >= entry_price*10)::int x10,
       count(*) FILTER (WHERE rugged)::int rugged
     FROM historical_performance WHERE score_version=2 AND entry_price > 0 AND recorded_at < now() - interval '7 days'
-      AND score BETWEEN $1 AND $2`, [score - 10, score + 10]))[0];
+      AND score BETWEEN $1 AND $2 AND chain=$3`, [score - 10, score + 10, chain]))[0];
   const n = r?.n ?? 0;
   if (n < MIN_BASE_RATE_SAMPLE) return { sufficient: false, n, needed: MIN_BASE_RATE_SAMPLE, rows: [], ruggedPct: null };
   const pct = (k: number) => Math.round((k / n) * 1000) / 10;

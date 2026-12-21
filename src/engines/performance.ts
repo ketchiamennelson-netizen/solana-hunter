@@ -27,11 +27,21 @@ export function executableReturn(entryLiq: number | null, exitLiq: number | null
 export async function updatePerformance() {
   const rows = await query<any>(`SELECT * FROM historical_performance WHERE NOT complete AND entry_price > 0 ORDER BY last_checked_at ASC NULLS FIRST LIMIT 300`);
   if (!rows.length) return { updated: 0 };
-  const pairs = (await safe(() => dexscreener.pairsForTokens(rows.map((r) => r.mint)), 'perf pairs')) ;
-  if (!pairs) return { updated: 0 };
+  // One DexScreener lookup per chain (Solana, Base, BNB Chain). A chain whose lookup failed is skipped this round
+  // rather than its coins being marked dead.
+  const byChain = new Map<string, any[]>();
+  for (const r of rows) byChain.set(r.chain ?? 'solana', [...(byChain.get(r.chain ?? 'solana') ?? []), r]);
+  const pairsByChain = new Map<string, Awaited<ReturnType<typeof dexscreener.pairsForTokens>>>();
+  for (const [chain, rs] of byChain) {
+    const p = await safe(() => dexscreener.pairsForTokens(rs.map((r) => r.mint), chain), `perf pairs ${chain}`);
+    if (p) pairsByChain.set(chain, p);
+  }
   let updated = 0;
   for (const r of rows) {
-    const agg = aggregatePairs(r.mint, pairs);
+    const chain = r.chain ?? 'solana';
+    const pairs = pairsByChain.get(chain);
+    if (!pairs) continue;
+    const agg = aggregatePairs(r.mint, pairs, chain);
     const price = agg?.priceUsd ?? null;
     const liq = agg?.liquidityUsd ?? null;  // null on a bonding curve: unknown here, not dead
     const dead = !agg || (liq !== null && liq < 500);

@@ -94,7 +94,7 @@ export async function runNarrativeCycle() {
   const tokens = await query<TokenRow>(`
     SELECT t.mint, t.name, t.symbol, t.description, t.launched_at,
       (SELECT volume_24h FROM token_snapshots s WHERE s.mint=t.mint ORDER BY taken_at DESC LIMIT 1) AS volume_24h
-    FROM tokens t WHERE t.discovered_at > now() - interval '72 hours' AND t.name IS NOT NULL`);
+    FROM tokens t WHERE t.chain='solana' AND t.discovered_at > now() - interval '72 hours' AND t.name IS NOT NULL`);
   if (tokens.length < 4) { logger.info('narrative: not enough tokens yet'); return { narratives: 0, method: 'none' }; }
 
   const llm = await clusterWithLlm(tokens);

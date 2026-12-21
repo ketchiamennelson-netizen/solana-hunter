@@ -15,6 +15,8 @@ import { pool, query } from '../src/db/pool.js';
 import { updatePerformance } from '../src/engines/performance.js';
 import { reclassifyWallets } from '../src/engines/smartMoney.js';
 import { redis } from '../src/queue/connection.js';
+import { evmScan, formatEvmReport } from '../src/engines/evmScan.js';
+import { isEvmChain } from '../src/providers/evm.js';
 
 const strip = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
@@ -33,6 +35,17 @@ else {
 for (const m of mints) {
   const r = await analyzeNow(m);
   console.log('\n' + '='.repeat(80) + '\n' + strip(formatAlert(r)));
+}
+// Base and BNB Chain (user choice, 21 Dec). One chain failing never stops the others.
+if (!target) {
+  const s = await getSettings();
+  for (const chain of (process.env.EVM_CHAINS ?? 'base,bsc').split(',').map((c) => c.trim()).filter(isEvmChain)) {
+    try {
+      const r = await evmScan(chain, s, Number(process.env.EVM_SCAN_LIMIT ?? 3));
+      console.log(`EVM discovery ${chain}: ${r.seen} tokens seen, ${r.filtered} filtered out, ${r.results.length} candidates analysed`);
+      for (const x of r.results) console.log('\n' + '='.repeat(80) + '\n' + formatEvmReport(x));
+    } catch (e) { console.log(`EVM discovery ${chain}: FAILED (${(e as Error).message})`); }
+  }
 }
 // Outcome tracking (spec v2 §10): measure earlier scored tokens at their due checkpoints.
 if (!target) {

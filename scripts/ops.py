@@ -154,7 +154,7 @@ def daily_report(if_due: bool = False):
 
     # What was found
     rows = sql("""SELECT DISTINCT ON (s.mint) s.mint, coalesce(t.symbol,'?'), s.total, s.security_classification, s.verdict,
-                    (SELECT market_cap FROM token_snapshots x WHERE x.mint=s.mint ORDER BY taken_at DESC LIMIT 1)
+                    (SELECT market_cap FROM token_snapshots x WHERE x.mint=s.mint ORDER BY taken_at DESC LIMIT 1), t.chain
                   FROM opportunity_scores s JOIN tokens t ON t.mint=s.mint
                   WHERE s.created_at > now() - interval '24 hours' AND s.score_version=2
                   ORDER BY s.mint, s.created_at DESC""")
@@ -162,11 +162,19 @@ def daily_report(if_due: bool = False):
     L.append('COINS ANALYSED')
     L.append(f'• {len(rows)} coins scored · security gate: {gates["PASS"]} pass, {gates["WARNING"]} warning, {gates["REJECT"]} rejected')
     L.append(f'• 80+ alerts sent: {alerts}')
-    top = sorted((r for r in rows if r[3] != 'REJECT'), key=lambda r: -float(r[2]))[:5]
+    per = {c: sum(1 for r in rows if r[6] == c) for c in ('solana', 'base', 'bsc')}
+    L.append(f'• By chain: Solana {per["solana"]} · Base {per["base"]} · BNB Chain {per["bsc"]}')
+    top = sorted((r for r in rows if r[3] != 'REJECT' and r[6] == 'solana'), key=lambda r: -float(r[2]))[:5]
     if top:
-        L.append('• Highest scores (below 80 = not an alert, just for your information):')
-        for mint, sym, total, gate, verdict, mcap in top:
+        L.append('• Highest Solana scores (below 80 = not an alert, just for your information):')
+        for mint, sym, total, gate, verdict, mcap, _ in top:
             L.append(f'   {sym} — {float(total):.0f}/100, gate {gate}, mcap {fmt_usd(mcap)}')
+            L.append(f'   {mint}')
+    evm = sorted((r for r in rows if r[3] != 'REJECT' and r[6] in ('base', 'bsc')), key=lambda r: -float(r[2]))[:3]
+    if evm:
+        L.append('• Highest Base/BNB scores (these chains can score at most 38 — less data exists there):')
+        for mint, sym, total, gate, verdict, mcap, chain in evm:
+            L.append(f'   {sym} ({"Base" if chain == "base" else "BNB Chain"}) — {float(total):.0f}/38, gate {gate}, mcap {fmt_usd(mcap)}')
             L.append(f'   {mint}')
     L.append('')
 

@@ -4,6 +4,7 @@ Reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from the environment (GitHub secre
 Each alert: prefix + report (split into chunks under 3,800 characters) + DexScreener link,
 then one message with only the mint address. Sent files move to alerts-sent/.
 WATCH files (watch-*.txt) are sent as a short message without the 80+ heading.
+Base / BNB Chain files carry the chain before the address (watch-base-0x….txt, bsc-0x….txt); others are Solana.
 Usage: python3 scripts/send-alerts.py [--warn "text"]
 """
 import json, os, pathlib, sys, time, urllib.parse, urllib.request
@@ -57,12 +58,15 @@ def main() -> None:
     out, done = pathlib.Path('alerts-to-send'), pathlib.Path('alerts-sent')
     done.mkdir(exist_ok=True)
     for f in sorted(out.glob('*.txt')):
-        mint = f.stem.split('-')[-1]
+        parts_ = f.stem.split('-')
+        mint = parts_[-1]
+        chain = parts_[-2] if len(parts_) > 1 and parts_[-2] in ('base', 'bsc') else 'solana'
+        link = f'DexScreener: https://dexscreener.com/{chain}/{mint}'
         if f.name.startswith('watch-'):  # short WATCH message (score 50+, security PASS): no 80+ heading
             text = f.read_text(encoding='utf-8').strip()
             for p in chunks(text):
                 send(p.strip())
-            send(f'DexScreener: https://dexscreener.com/solana/{mint}')
+            send(link)
             send(mint)
             f.rename(done / f.name)
             print(f'sent {f.name}')
@@ -71,7 +75,7 @@ def main() -> None:
         n = len(parts)
         for i, p in enumerate(parts, 1):
             head = (PREFIX + '\n\n' if i == 1 else '') + (f'({i}/{n})\n' if n > 1 else '')
-            tail = f'\n\nDexScreener: https://dexscreener.com/solana/{mint}' if i == n else ''
+            tail = f'\n\n{link}' if i == n else ''
             send(head + p.strip() + tail)
         send(mint)
         f.rename(done / f.name)

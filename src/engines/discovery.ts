@@ -90,7 +90,7 @@ export async function discoverySweep(s: Settings, maxCandidates: number) {
 
   // Matured re-checks: tokens seen earlier that were too young or filtered, now inside the window.
   const matured = await query<{ mint: string }>(`SELECT mint FROM tokens
-    WHERE status IN ('new','filtered') AND launched_at BETWEEN now() - ($1 || ' hours')::interval AND now() - ($2 || ' minutes')::interval
+    WHERE chain='solana' AND status IN ('new','filtered') AND launched_at BETWEEN now() - ($1 || ' hours')::interval AND now() - ($2 || ' minutes')::interval
       AND (last_analysed_at IS NULL OR last_analysed_at < now() - interval '20 minutes')
     ORDER BY launched_at DESC LIMIT 200`, [s.maxAgeHours, s.minAgeMin]);
   note('recheck', matured.map((r) => r.mint));

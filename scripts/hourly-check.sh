@@ -27,7 +27,7 @@ for i in 1 2 3 4 5 6 7 8 9 10; do pg_isready -h /tmp -q && redis-cli ping >/dev/
 fi
 [ -d node_modules ] || npm ci --silent >/dev/null 2>&1
 
-NODE_USE_ENV_PROXY=1 SCAN_LIMIT="${SCAN_LIMIT:-10}" timeout 560 npm run -s scan:once > "$LOG" 2>&1
+NODE_USE_ENV_PROXY=1 SCAN_LIMIT="${SCAN_LIMIT:-10}" timeout 700 npm run -s scan:once > "$LOG" 2>&1
 code=$?
 
 # On GitHub Actions the disk is temporary, so the "already sent" list lives in the database.
@@ -46,7 +46,7 @@ already = set(sent.read_text().split())
 
 import json, time, urllib.request, urllib.parse, datetime
 def norm(x): return re.sub(r'[^a-z0-9]', '', (x or '').lower())
-def originality(name, sym, mint, launch_ms):
+def originality(name, sym, mint, launch_ms, chain='solana'):
     """Earlier tokens (any chain) with the same name or ticker, from DexScreener search.
     Returns (prior, later, ok). ok=False means the check failed: UNKNOWN, never treated as original."""
     pairs = []
@@ -62,23 +62,29 @@ def originality(name, sym, mint, launch_ms):
     first, mc = {}, {}
     for x in pairs:
         bt = x.get('baseToken') or {}; addr = bt.get('address'); ts = x.get('pairCreatedAt')
-        if not addr or addr == mint or not ts: continue
+        if not addr or addr.lower() == mint.lower() or not ts: continue
         if norm(bt.get('symbol')) != norm(sym) and norm(bt.get('name')) != norm(name): continue
         first[addr] = min(ts, first.get(addr, ts))
-        if x.get('chainId') == 'solana': mc[addr] = max(x.get('marketCap') or 0, mc.get(addr, 0))
+        if x.get('chainId') == chain: mc[addr] = max(x.get('marketCap') or 0, mc.get(addr, 0))
     prior = sum(1 for t in first.values() if t < launch_ms - 60_000)
     earlier_sol = [(mc[a], a) for a in mc if first[a] < launch_ms - 60_000]
     leader = max(earlier_sol) if earlier_sol else None
     return prior, len(first) - prior, True, leader
 
 import html as _html
-def about(mint):
-    """What the project says it is, from its own links (Jupiter token data + its website's description).
-    Project-supplied and unverified; empty fields are reported as not found, never guessed."""
+def about(mint, chain='solana'):
+    """What the project says it is, from its own links (Jupiter token data, or DexScreener for Base/BNB coins,
+    + its website's description). Project-supplied and unverified; empty fields are reported as not found, never guessed."""
     lines = []
     try:
-        r = urllib.request.Request('https://lite-api.jup.ag/tokens/v2/search?query=' + mint, headers={'User-Agent': 'Mozilla/5.0'})
-        t = next((x for x in json.load(urllib.request.urlopen(r, timeout=20)) if x.get('id') == mint), {})
+        if chain == 'solana':
+            r = urllib.request.Request('https://lite-api.jup.ag/tokens/v2/search?query=' + mint, headers={'User-Agent': 'Mozilla/5.0'})
+            t = next((x for x in json.load(urllib.request.urlopen(r, timeout=20)) if x.get('id') == mint), {})
+        else:
+            r = urllib.request.Request(f'https://api.dexscreener.com/tokens/v1/{chain}/{mint}', headers={'User-Agent': 'Mozilla/5.0'})
+            info = next((x.get('info') or {} for x in json.load(urllib.request.urlopen(r, timeout=20)) if x.get('info')), {})
+            soc = {s.get('type'): s.get('url') for s in info.get('socials') or []}
+            t = {'twitter': soc.get('twitter'), 'telegram': soc.get('telegram'), 'website': ((info.get('websites') or [{}])[0]).get('url')}
     except Exception:
         return '\n\nABOUT: ❔ project info unavailable'
     x, web, tg = t.get('twitter'), t.get('website'), t.get('telegram')
@@ -98,9 +104,11 @@ def about(mint):
     lines.append('• X: ' + (x or 'none') + ' · Website: ' + (web or 'none') + ' · Telegram: ' + (tg or 'none'))
     if not (x or web or tg): lines.append('• ⚠️ No socials or website at all — nothing behind the coin but trading.')
     return '\n\n' + '\n'.join(lines)
-def finish(b, mint):
+CHAIN_NAMES = {'solana': 'Solana', 'base': 'Base', 'bsc': 'BNB Chain'}
+def finish(b, mint, chain='solana'):
     banner = '' if weather == 'CLEAR' else weather_msg + '\n\n'
-    return banner + f'CA (copy this exact address): {mint}\n\n' + b + about(mint) + '\n'
+    where = '' if chain == 'solana' else f' ({CHAIN_NAMES[chain]} — not a Solana address)'
+    return banner + f'CA (copy this exact address){where}: {mint}\n\n' + b + about(mint, chain) + '\n'
 
 def market_weather():
     """Market weather from SOL and BTC (cbBTC on Solana) price moves, DexScreener deepest USDC/USDT pair.
@@ -141,17 +149,22 @@ def money(x):
     return float(m.group(1)) * {'':1,'K':1e3,'M':1e6,'B':1e9}[m.group(2)] if m else 0.0
 EARLY_MIN, EARLY_MAX_AGE = 60, 12.0
 WATCH_MIN = int(__import__('os').environ.get('WATCH_MIN', '50'))
+# Base/BNB coins can score at most 38 (see SCORE CEILING in their report), so their WATCH bar is lower. Security must still be PASS.
+WATCH_MIN_EVM = int(__import__('os').environ.get('WATCH_MIN_EVM', '25'))
 watch_new = 0
-def short_watch(b, mint):
+def short_watch(b, mint, chain='solana'):
     """A short WATCH message: the key facts, the risks found, and the links. Built only from the scan's own report."""
     pick = lambda label: (m.group(1).strip() if (m := re.search(r'^' + label + r': (.*)$', b, re.M)) else 'UNKNOWN')
-    L = [f"👀 WATCH: {pick('TOKEN NAME')} ({pick('TICKER')})", '',
+    ceiling = '' if chain == 'solana' else f' (the most a {CHAIN_NAMES[chain]} coin can score here is {pick("SCORE CEILING").split(" ")[0]})'
+    L = [f"👀 WATCH: {pick('TOKEN NAME')} ({pick('TICKER')})" + ('' if chain == 'solana' else f" — {CHAIN_NAMES[chain]}"), '',
          'Watch only, NOT a buy signal. It passed every security check and scored ' + pick('OPPORTUNITY SCORE').split(' — ')[0]
-         + ' (alerts need 80). Most new coins still fail.', '',
+         + (' (alerts need 80)' if chain == 'solana' else ceiling) + '. Most new coins still fail.', '',
          f"Market cap: {pick('CURRENT MARKET CAP')}", f"Liquidity: {pick('LIQUIDITY')}",
          f"Age: {pick('LAUNCH TIME')}", f"Holders: {pick('HOLDER COUNT')}",
-         f"Sell test: {pick('SELL TEST [(]Jupiter quotes, nothing traded[)]')}",
+         f"Sell test: {pick('SELL TEST [^:]*')}",
          f"Creator: {pick('CREATOR HISTORY')}", '']
+    if chain != 'solana':
+        L += [f"Chain: {pick('CHAIN')}", f"Owner: {pick('CONTRACT OWNER')}", f"Buy/sell tax: {pick('BUY TAX / SELL TAX')}", '']
     good = [l for l in b.splitlines() if l.startswith('• ') and re.search(r' \d+(\.\d+)?/\d+:', l)]
     if good:
         L.append('Score parts:'); L += good; L.append('')
@@ -161,25 +174,28 @@ def short_watch(b, mint):
     for extra in ('COPYCAT WARNING', 'ORIGINALITY'):
         m = re.search(r'^.*' + extra + r'.*$', b, re.M)
         if m: L += ['', m.group(0)]
-    return finish('\n'.join(L), mint)
+    return finish('\n'.join(L), mint, chain)
 FRESH_MIN = int(__import__('os').environ.get('FRESH_MIN', '50'))
 for b in blocks:
-    b = '\n'.join(l for l in b.splitlines() if not l.startswith('{"level"')).strip()
+    b = '\n'.join(l for l in b.splitlines() if not l.startswith(('{"level"', 'Outcome tracking:', 'Wallet grading:', 'EVM discovery ', 'Narratives:', 'Discovery:'))).strip()
+    cm = re.search(r'^CHAIN: (Base|BNB Chain)', b, re.M)
+    chain = {'Base': 'base', 'BNB Chain': 'bsc'}[cm.group(1)] if cm else 'solana'
+    fn = lambda prefix, m: f'{prefix}{"" if chain == "solana" else chain + "-"}{m}.txt'
     sc = re.search(r'OPPORTUNITY SCORE: ([\d.]+)/100.*', b); mint = re.search(r'MINT ADDRESS: (\S+)', b)
     tick = re.search(r'TICKER: (.*)', b); sec = re.search(r'SECURITY (?:GATE|CLASSIFICATION): \S+ (\w+)', b)
     verdict = re.search(r'FINAL VERDICT: (.*)', b)
     if not (sc and mint): continue
-    s = round(float(sc.group(1))); rows.append((s, tick.group(1).strip() if tick else '?'))
+    s = round(float(sc.group(1))); rows.append((s, (tick.group(1).strip() if tick else '?') + ('' if chain == 'solana' else f' ({chain})')))
     name = re.search(r'TOKEN NAME: (.*)', b); lt = re.search(r'LAUNCH TIME: \S+ (\d{4}-\d\d-\d\d \d\d:\d\d) UTC \(([\d.]+)h ago\)', b)
     prior = later = leader = None; orig_ok = False; copycat = False
     if name and tick and lt:
         launch_ms = datetime.datetime.strptime(lt.group(1), '%Y-%m-%d %H:%M').replace(tzinfo=datetime.timezone.utc).timestamp() * 1000
-        prior, later, orig_ok, leader = originality(name.group(1).strip(), tick.group(1).strip(), mint.group(1), launch_ms)
+        prior, later, orig_ok, leader = originality(name.group(1).strip(), tick.group(1).strip(), mint.group(1), launch_ms, chain)
     has_links = bool(re.search(r'^• (X / Twitter|Website) \(project-supplied', b, re.M))
     mcap_m = re.search(r'CURRENT MARKET CAP: \S+ (\$[\d.]+[KMB]?)', b)
     if leader and mcap_m and leader[0] > money(mcap_m.group(1)):
         copycat = True
-        b += f'\n\n⚠️ COPYCAT WARNING: an earlier Solana token with the same name/ticker has a BIGGER market cap (${leader[0]:,.0f}): {leader[1]} — this one is probably a copy, not the real coin.'
+        b += f'\n\n⚠️ COPYCAT WARNING: an earlier {CHAIN_NAMES[chain]} token with the same name/ticker has a BIGGER market cap (${leader[0]:,.0f}): {leader[1]} — this one is probably a copy, not the real coin.'
     if not orig_ok:
         b += '\n\nORIGINALITY: ❔ UNKNOWN (DexScreener name/ticker search unavailable)'
     elif prior == 0:
@@ -188,7 +204,7 @@ for b in blocks:
         b += f'\n\nORIGINALITY: {prior}{"+" if prior >= 29 else ""} earlier token(s) with the same name or ticker on DexScreener (any chain) — not a new idea.'
     ok = s >= min_score and sec and sec.group(1) != 'REJECT' and verdict and 'AVOID' not in verdict.group(1)
     if ok and mint.group(1) not in already:
-        (out / f'{mint.group(1)}.txt').write_text(finish(b, mint.group(1)))
+        (out / fn('', mint.group(1))).write_text(finish(b, mint.group(1), chain))
         with sent.open('a') as f: f.write(mint.group(1) + '\n')
         new += 1
         continue
@@ -204,7 +220,7 @@ for b in blocks:
     early = early and legacy
     key = 'early:' + mint.group(1)
     if early and key not in already and mint.group(1) not in already:
-        (out / f'early-{mint.group(1)}.txt').write_text(finish(b, mint.group(1)))
+        (out / fn('early-', mint.group(1))).write_text(finish(b, mint.group(1), chain))
         with sent.open('a') as f: f.write(key + '\n')
         early_new += 1
         continue
@@ -233,18 +249,19 @@ for b in blocks:
     if fresh and weather == 'STORM' and fkey not in already and mint.group(1) not in already:
         held += 1; fresh = False  # not recorded as sent: it can still be called once the market calms
     if fresh and fkey not in already and mint.group(1) not in already:
-        (out / f'fresh-{mint.group(1)}.txt').write_text(finish(b, mint.group(1)))
+        (out / fn('fresh-', mint.group(1))).write_text(finish(b, mint.group(1), chain))
         with sent.open('a') as f: f.write(fkey + '\n')
         fresh_new += 1
         continue
     # WATCH (user choice, 19 Dec): security gate PASS and score 50+. Watch only, never a buy signal; once per coin.
     serial_w = launches and 50 <= int(launches.group(1)) < 5_000
     wkey = 'watch:' + mint.group(1)
-    watch = (not copycat and sec and sec.group(1) == 'PASS' and s >= WATCH_MIN and 'ANTI-FOMO:' not in b and not serial_w)
+    watch = (not copycat and sec and sec.group(1) == 'PASS' and s >= (WATCH_MIN if chain == 'solana' else WATCH_MIN_EVM)
+             and 'ANTI-FOMO:' not in b and not serial_w)
     if watch and weather == 'STORM' and wkey not in already and mint.group(1) not in already:
         held += 1; watch = False  # not recorded: can still be sent once the market calms
     if watch and wkey not in already and mint.group(1) not in already:
-        (out / f'watch-{mint.group(1)}.txt').write_text(short_watch(b, mint.group(1)))
+        (out / fn('watch-', mint.group(1))).write_text(short_watch(b, mint.group(1), chain))
         with sent.open('a') as f: f.write(wkey + '\n')
         watch_new += 1
         continue
@@ -252,14 +269,16 @@ for b in blocks:
     if mom and weather == 'STORM' and mkey not in already and mint.group(1) not in already:
         held += 1; mom = False
     if mom and mkey not in already and mint.group(1) not in already:
-        (out / f'momentum-{mint.group(1)}.txt').write_text(finish(b, mint.group(1)))
+        (out / fn('momentum-', mint.group(1))).write_text(finish(b, mint.group(1), chain))
         with sent.open('a') as f: f.write(mkey + '\n')
         mom_new += 1
 rows.sort(reverse=True)
 top = ', '.join(f'{t} {s}' for s, t in rows[:5]) or 'none'
 outc = re.search(r'^Outcome tracking: .*$', text, re.M)
 wg = re.search(r'^Wallet grading: .*proven: (.*)$', text, re.M)
-print(f"exit={code} | {outc.group(0) if outc else 'Outcome tracking: not run'} | wallets proven: {wg.group(1) if wg else 'not run'} | weather={weather}{f' (held back {held})' if held else ''} | {seen.group(0) if seen else 'Discovery: no output'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | WATCH={watch_new} | EARLY WATCH={early_new} | MOMENTUM={mom_new} | NEW NARRATIVE={fresh_new} | original ideas seen: {', '.join(fresh_best) or 'none'}")
+evm = ' · '.join(f"{c} {n} seen/{a} analysed" for c, n, a in re.findall(r'^EVM discovery (\w+): (\d+) tokens seen, \d+ filtered out, (\d+) candidates', text, re.M)) + \
+      ''.join(f" · {c} FAILED" for c in re.findall(r'^EVM discovery (\w+): FAILED', text, re.M))
+print(f"exit={code} | {outc.group(0) if outc else 'Outcome tracking: not run'} | wallets proven: {wg.group(1) if wg else 'not run'} | weather={weather}{f' (held back {held})' if held else ''} | {seen.group(0) if seen else 'Discovery: no output'} | Base/BNB: {evm or 'not run'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | WATCH={watch_new} | EARLY WATCH={early_new} | MOMENTUM={mom_new} | NEW NARRATIVE={fresh_new} | original ideas seen: {', '.join(fresh_best) or 'none'}")
 PY
 
 if [ "${CI:-}" = "true" ]; then
