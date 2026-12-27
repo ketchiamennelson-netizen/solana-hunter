@@ -1,6 +1,7 @@
 import { query } from '../db/pool.js';
 import { safe } from '../lib/http.js';
 import { logger } from '../lib/logger.js';
+import { dangerLine } from './danger.js';
 import { fmtUsd, fmtPct, mapLimit } from '../lib/util.js';
 import { dexscreener, aggregatePairs, type AggregatedMarket } from '../providers/dexscreener.js';
 import { EVM_CHAINS, geckoterminal, goplus, honeypotIs, gtTokenAddress, type EvmChain, type GtPool } from '../providers/evm.js';
@@ -148,6 +149,7 @@ async function analyseEvm(chain: EvmChain, address: string, m: AggregatedMarket,
   });
   const upside = computeUpside({ marketCap: m.marketCap, fdv: m.fdv, priceUsd: m.priceUsd, liquidityUsd: m.liquidityUsd, feePct: s.feePct });
   const score = scoreToken({
+    chain,
     ageHours: age, marketCap: m.marketCap, liquidityUsd: m.liquidityUsd, liquidityChange1hPct: null,
     vol5m: m.volume.m5, vol1h: m.volume.h1, vol24h: m.volume.h24, buys1h: m.buys1h, sells1h: m.sells1h,
     priceChange5m: m.priceChange5m, priceChange1h: m.priceChange1h, priceChange24h: m.priceChange24h,
@@ -171,7 +173,7 @@ async function analyseEvm(chain: EvmChain, address: string, m: AggregatedMarket,
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,2,$11,$12,$13,$14,$15,$16,$17,$18)`,
     [address, score.total, c.narrative.score, c.smartMoney.score, c.liquidity.score, c.onChain.score, c.volume.score, c.holders.score, c.social.score,
       c.technical.score, score.classification, score.verdict, security.classification, score.confidence,
-      JSON.stringify({ chain, components: c, confidenceReasons: score.confidenceReasons, antiFomo: score.antiFomo }), JSON.stringify(upside), true, JSON.stringify(misses)]);
+      JSON.stringify({ chain, components: c, confidenceReasons: score.confidenceReasons, antiFomo: score.antiFomo, danger: score.danger }), JSON.stringify(upside), true, JSON.stringify(misses)]);
   const status = security.classification === 'REJECT' ? 'rejected' : score.total >= 70 ? 'qualified' : 'analysed';
   await query(`UPDATE tokens SET status=$2, status_reason=$3, latest_score=$4, latest_security=$5, last_analysed_at=now(), updated_at=now(),
       creator=COALESCE(creator,$6), name=COALESCE(name,$7), symbol=COALESCE(symbol,$8) WHERE mint=$1`,
@@ -221,6 +223,7 @@ export function formatEvmReport(r: EvmScored): string {
   L.push(`OPPORTUNITY SCORE: ${r.score.total}/100 — ${r.score.classification}`);
   L.push(`SCORE CEILING: ${EVM_MAX_SCORE}/100 is the most any ${ch.name} coin can score here (smart-money, narrative and organic-flow data only exist for Solana)`);
   L.push(`RESEARCH CONFIDENCE: ${r.score.confidence}${r.score.confidenceReasons.length ? ` (${r.score.confidenceReasons.join('; ')})` : ''}`, '');
+  L.push(dangerLine(r.score.danger), '');
   if (r.score.antiFomo) L.push(`ANTI-FOMO: ⏳ ${r.score.antiFomo} — not an early entry`, '');
   L.push('SCORE BREAKDOWN:');
   for (const [k, c] of Object.entries(r.score.components)) {

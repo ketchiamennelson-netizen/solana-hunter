@@ -164,7 +164,8 @@ def short_watch(b, mint, chain='solana'):
          f"Market cap: {pick('CURRENT MARKET CAP')}", f"Liquidity: {pick('LIQUIDITY')}",
          f"Age: {pick('LAUNCH TIME')}", f"Holders: {pick('HOLDER COUNT')}",
          f"Sell test: {pick('SELL TEST [^:]*')}",
-         f"Creator: {pick('CREATOR HISTORY')}", '']
+         f"Creator: {pick('CREATOR HISTORY')}", f"Danger signs: {pick('DANGER SIGNS')}", '',
+         'Track record: in our own logged results most coins, including ones that looked clean, lost most of their value within a day.', '']
     if chain != 'solana':
         L += [f"Chain: {pick('CHAIN')}", f"Owner: {pick('CONTRACT OWNER')}", f"Buy/sell tax: {pick('BUY TAX / SELL TAX')}", '']
     good = [l for l in b.splitlines() if l.startswith('• ') and re.search(r' \d+(\.\d+)?/\d+:', l)]
@@ -259,7 +260,7 @@ for b in blocks:
     serial_w = launches and 50 <= int(launches.group(1)) < 5_000
     wkey = 'watch:' + mint.group(1)
     watch = (not copycat and sec and sec.group(1) == 'PASS' and s >= (WATCH_MIN if chain == 'solana' else WATCH_MIN_EVM)
-             and 'ANTI-FOMO:' not in b and not serial_w)
+             and 'ANTI-FOMO:' not in b and 'DANGER SIGNS: ⛔' not in b and not serial_w)
     if watch and weather == 'STORM' and wkey not in already and mint.group(1) not in already:
         held += 1; watch = False  # not recorded: can still be sent once the market calms
     if watch and wkey not in already and mint.group(1) not in already:

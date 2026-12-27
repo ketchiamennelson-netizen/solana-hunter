@@ -1,4 +1,5 @@
 import type { ScoredResult } from '../engines/pipeline.js';
+import { dangerLine } from '../engines/danger.js';
 import { LABELS, type ComponentKey } from '../engines/scoring.js';
 import { fmtUsd, fmtPct } from '../lib/util.js';
 
@@ -72,6 +73,7 @@ export function formatAlert(r: ScoredResult, header = 'NEW TOKEN DISCOVERED.'): 
   L.push(`<b>OPPORTUNITY SCORE:</b> ${r.score.total}/100 — ${esc(r.score.classification)}`);
   L.push(`<b>RESEARCH CONFIDENCE:</b> ${r.score.confidence}${r.score.confidenceReasons.length ? ` (${esc(r.score.confidenceReasons.join('; '))})` : ''}`, '');
 
+  L.push(esc(dangerLine(r.score.danger)), '');
   if (r.score.antiFomo) L.push(`<b>ANTI-FOMO:</b> ⏳ ${esc(r.score.antiFomo)} — not an early entry`, '');
   L.push('<b>SCORE BREAKDOWN:</b>');
   const comps = r.score.components;

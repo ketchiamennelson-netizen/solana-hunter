@@ -1,11 +1,13 @@
 import type { SecurityResult } from './security.js';
 import type { UpsideResult } from './upside.js';
 import { clamp } from '../lib/util.js';
+import { dangerSigns, type DangerResult } from './danger.js';
 
 export type NarrativeStage = 'BRAND_NEW' | 'EARLY_EMERGING' | 'GAINING_MOMENTUM' | 'MAINSTREAM_ATTENTION' | 'OVERCROWDED' | 'LOSING_MOMENTUM';
 export type Verdict = 'HIGH-POTENTIAL WATCHLIST' | 'POSSIBLE EARLY ENTRY' | 'WAIT FOR CONFIRMATION' | 'AVOID';
 
 export interface ScoreFeatures {
+  chain?: 'solana' | 'base' | 'bsc'; // default solana
   ageHours: number | null;
   marketCap: number | null;
   liquidityUsd: number | null;
@@ -49,6 +51,7 @@ export interface ScoreResult {
   /** Spec v2 §4: security is a separate gate, not points. */
   securityGate: 'PASS' | 'WARNING' | 'REJECT';
   antiFomo: string | null;
+  danger: DangerResult;
 }
 
 /** Spec v2 §5 weights. */
@@ -230,11 +233,13 @@ export function scoreToken(f: ScoreFeatures): ScoreResult {
   const securityOverride = securityGate === 'REJECT';
   const classification = securityOverride ? 'REJECT (SECURITY GATE)' : classify(total);
   let verdict: Verdict;
-  if (securityOverride || total < 70) verdict = 'AVOID';
+  // Learned from logged results: holds coins back, never adds points.
+  const danger = dangerSigns({ ...f, top10Pct: sec.checks.holders === 'unknown' ? null : sec.top10Pct });
+  if (securityOverride || danger.high || total < 70) verdict = 'AVOID';
   else if (antiFomo) verdict = 'WAIT FOR CONFIRMATION';
   else if (total >= 80 && securityGate === 'PASS' && confidence !== 'LOW') verdict = 'POSSIBLE EARLY ENTRY';
   else if (total >= 80) verdict = 'HIGH-POTENTIAL WATCHLIST';
   else verdict = 'WAIT FOR CONFIRMATION';
 
-  return { total, components: c, classification, verdict, confidence, confidenceReasons, securityOverride, securityGate, antiFomo };
+  return { total, components: c, classification, verdict, confidence, confidenceReasons, securityOverride, securityGate, antiFomo, danger };
 }

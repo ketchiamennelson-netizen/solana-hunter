@@ -17,7 +17,7 @@ from decimal import Decimal, InvalidOperation
 DB = os.environ.get('DATABASE_URL', '')
 TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
 CHAT = os.environ.get('TELEGRAM_CHAT_ID', '').strip()
-PAUSED = os.environ.get('ALERTS_PAUSED', '').strip().lower() in ('true', '1', 'yes', 'on')
+PAUSED = (os.environ.get('ALERTS_PAUSED') or os.environ.get('PAUSED') or '').strip().lower() in ('true', '1', 'yes', 'on')
 UA = {'User-Agent': 'solana-hunter-ops/1.0'}
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -127,7 +127,7 @@ def daily_report(if_due: bool = False):
     today = dt.datetime.now(dt.timezone.utc)
     L = [f'📊 DAILY REPORT — {today:%d %b %Y} (last 24 hours)', '']
     L.append('🛑 ALERTS ARE PAUSED (stop switch is on). Scans still run and log data.' if PAUSED
-             else '✅ Alerts are ON. Only coins scoring 80+ that pass the security gate are sent.')
+             else '✅ Messages are ON: 80+ alerts, and short WATCH messages (Solana 50+, Base/BNB 25+) for coins that pass the security gate.')
     L.append('')
 
     # Scanner health

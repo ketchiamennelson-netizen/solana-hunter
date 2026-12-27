@@ -170,7 +170,7 @@ export async function stepScore(ctx: Ctx): Promise<ScoredResult> {
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,2,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
     [ctx.mint, score.total, c.narrative.score, c.smartMoney.score, c.liquidity.score, c.onChain.score, c.volume.score, c.holders.score, c.social.score,
       c.technical.score, score.classification, score.verdict, security.classification, score.confidence,
-      JSON.stringify({ components: c, confidenceReasons: score.confidenceReasons, antiFomo: score.antiFomo }), JSON.stringify(upside), filter.pass, JSON.stringify(filter.misses)]))[0];
+      JSON.stringify({ components: c, confidenceReasons: score.confidenceReasons, antiFomo: score.antiFomo, danger: score.danger }), JSON.stringify(upside), filter.pass, JSON.stringify(filter.misses)]))[0];
 
   const status = security.classification === 'REJECT' ? 'rejected' : score.total >= 70 ? 'qualified' : 'analysed';
   await query(`UPDATE tokens SET status=$2, status_reason=$3, latest_score=$4, latest_security=$5, last_analysed_at=now(), updated_at=now() WHERE mint=$1`,
