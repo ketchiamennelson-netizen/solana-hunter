@@ -106,6 +106,30 @@ def main():
             for i, (lo, hi) in enumerate(zip([-1e30] + cuts, cuts + [1e30])):
                 s = [r for r in group if r.get(k) is not None and lo <= r[k] < hi]
                 if s: print(f'  {k:13s} {"<" + format(hi, ".4g") if hi < 1e29 else ">=" + format(lo, ".4g"):12s}', stats(s))
+    # Do the danger signs hold up on coins they were not picked from? Cut-offs come from the older half only.
+    h = len(sol) // 2
+    old, new = sol[:h], sol[h:]
+    def cut(k, q):
+        v = sorted(r[k] for r in old if r.get(k) is not None)
+        return v[int(len(v) * q)] if v else 0
+    C = {'age': cut('age', .5), 'liq_mcap': cut('liq_mcap', .75), 'top10': cut('top10', .25), 'organic': cut('organic', .25)}
+    print('\nSolana danger signs, cut-offs from the older half:', {k: round(v, 4) for k, v in C.items()})
+    def flags(r):
+        lo = lambda k: r.get(k) is not None and r[k] < C[k]
+        return lo('age') + lo('top10') + lo('organic') + (r.get('liq_mcap') is not None and r['liq_mcap'] >= C['liq_mcap'])
+    def line(rows):
+        d = [r for r in rows if r['rugged'] and r['rug_h'] is not None and r['rug_h'] <= 26]
+        ex = [r['exec_ret_24h'] if r['exec_ret_24h'] is not None else -100 for r in rows if r['ret_24h'] is not None or r['rugged']]
+        return stats(rows) + f" dead<=26h={100*len(d)/(len(rows) or 1):5.1f}% mean_after_costs={sum(ex)/(len(ex) or 1):+.0f}% (without best 1%: {sum(sorted(ex)[:int(len(ex)*.99)])/(int(len(ex)*.99) or 1):+.0f}%)"
+    for name, part in (('older', old), ('newer', new)):
+        print(f'{name} all  ', line(part))
+        for n in range(5):
+            s = [r for r in part if flags(r) == n]
+            if s: print(f'{name} {n} signs', line(s))
+        print(f'{name} PASS+0', line([r for r in part if flags(r) == 0 and r['sec'] == 'PASS']))
+    k = [r[0] for r in sql("SELECT replace(key,'watch:','') FROM sent_alert_keys WHERE key LIKE 'watch:%'")]
+    print('WATCH messages recorded:', len(k), '|', stats([r for r in rows if r['mint'] in k]))
+    print('highest score ever (v2):', sql("SELECT max(total), count(DISTINCT mint) FILTER (WHERE total>=50) FROM opportunity_scores WHERE score_version=2")[0])
     print('\nmeasured on time: ' + ', '.join(f"{c} {100*sum(r['ret_'+c] is not None for r in rows)/len(rows):.0f}%" for c in ('1h', '6h', '24h')))
 
 

@@ -3,6 +3,7 @@ import { jupiter, type JupToken } from '../providers/jupiter.js';
 import { dexscreener } from '../providers/dexscreener.js';
 import { safe } from '../lib/http.js';
 import { logger } from '../lib/logger.js';
+import { mapLimit } from '../lib/util.js';
 import type { Settings } from '../config/settings.js';
 
 export interface FilterResult { pass: boolean; hardFail: string | null; misses: string[] }
@@ -103,7 +104,7 @@ export async function discoverySweep(s: Settings, maxCandidates: number) {
 
   const candidates: { mint: string; priority: number; misses: string[]; early: boolean; seenBefore: boolean }[] = [];
   let filtered = 0;
-  for (const mint of allMints) {
+  await mapLimit(allMints, 8, async (mint) => {
     const j = jupMap.get(mint);
     await query(`INSERT INTO tokens (mint, name, symbol, launchpad, creator, launched_at, description, discovery_sources)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
@@ -113,7 +114,7 @@ export async function discoverySweep(s: Settings, maxCandidates: number) {
         launched_at=COALESCE(tokens.launched_at, EXCLUDED.launched_at), updated_at=now()`,
       [mint, j?.name ?? null, j?.symbol ?? null, j?.launchpad ?? null, j?.dev ?? null, j?.firstPool?.createdAt ?? j?.createdAt ?? null,
         descriptions.get(mint) ?? null, sources[mint]]);
-    if (!j) continue;
+    if (!j) return;
     // Point-in-time snapshot at first detection, for every token including filtered ones (spec v2 §10). Never updated.
     const s1 = j.stats1h, s24 = j.stats24h;
     await query(`INSERT INTO token_snapshots (mint, price_usd, market_cap, fdv, liquidity_usd, volume_1h, volume_24h, buys_1h, sells_1h,
@@ -128,19 +129,19 @@ export async function discoverySweep(s: Settings, maxCandidates: number) {
       'SELECT status, last_analysed_at, latest_score FROM tokens WHERE mint=$1', [mint]))[0];
     const seenBefore = !!already?.last_analysed_at;
     // Re-checks: at most hourly, and only for coins that already looked half-decent (they may cross the WATCH line).
-    if (seenBefore && Date.now() - new Date(already!.last_analysed_at!).getTime() < RECHECK_MIN_MS) continue;
-    if (seenBefore && Number(already!.latest_score ?? 0) < RECHECK_MIN_SCORE) continue;
-    if (already && ['rejected', 'dead'].includes(already.status)) continue;
+    if (seenBefore && Date.now() - new Date(already!.last_analysed_at!).getTime() < RECHECK_MIN_MS) return;
+    if (seenBefore && Number(already!.latest_score ?? 0) < RECHECK_MIN_SCORE) return;
+    if (already && ['rejected', 'dead'].includes(already.status)) return;
     const fr = applyFilters(jupMetrics(j), s);
     if (!fr.pass) {
       filtered++;
       await query(`UPDATE tokens SET status = CASE WHEN status IN ('new','filtered') THEN 'filtered' ELSE status END, status_reason=$2 WHERE mint=$1`,
         [mint, fr.hardFail ?? `missed: ${fr.misses.join(', ')}`]);
-      continue;
+      return;
     }
     const priority = (j.organicScore ?? 0) + Math.min(50, (j.stats1h?.numOrganicBuyers ?? 0)) + (sources[mint].length - 1) * 5;
     candidates.push({ mint, priority, misses: fr.misses, early: (j.mcap ?? Infinity) <= 30_000, seenBefore });
-  }
+  });
   candidates.sort((a, b) => b.priority - a.priority);
   // Spec v2: find coins early. Half the slots go to the best candidates still at or under $30K market cap,
   // which the organic-score priority would otherwise crowd out with bigger, busier coins.

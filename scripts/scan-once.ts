@@ -47,6 +47,9 @@ if (!target) {
     } catch (e) { console.log(`EVM discovery ${chain}: FAILED (${(e as Error).message})`); }
   }
 }
+// Everything the alert filter needs is printed by here; what follows is bookkeeping. If that runs out of time, coin
+// messages must still go out (hourly-check.sh looks for this line).
+if (!target) console.log('\nCoin analysis: complete');
 // Outcome tracking (spec v2 §10): measure earlier scored tokens at their due checkpoints.
 if (!target) {
   try { const u = await updatePerformance(); console.log(`Outcome tracking: ${u.updated} tokens re-measured`); }

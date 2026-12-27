@@ -1,4 +1,12 @@
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Run `fn` over items with at most `limit` in flight. GitHub's machines can be 60+ ms from the database, so
+ * hundreds of one-at-a-time queries used to push whole scans past their time limit (found 27 Dec).
+ */
+export async function mapLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
+}
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 export const num = (v: unknown): number | null => {
   if (v === null || v === undefined || v === '') return null;

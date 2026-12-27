@@ -4,6 +4,7 @@ import { jupiter } from '../providers/jupiter.js';
 import { xApi } from '../providers/x.js';
 import { llmStructured } from '../providers/llm.js';
 import { safe } from '../lib/http.js';
+import { mapLimit } from '../lib/util.js';
 import { logger } from '../lib/logger.js';
 import type { NarrativeStage } from './scoring.js';
 
@@ -87,10 +88,10 @@ function clusterByKeywords(tokens: TokenRow[]) {
 export async function runNarrativeCycle() {
   // Feed recent trending names too, so narratives reflect where attention is going, not only what we analysed.
   const trending = (await safe(() => jupiter.top('toptrending', '1h', 100), 'jup trending')) ?? [];
-  for (const t of trending) {
+  await mapLimit(trending, 8, async (t) => {
     await query(`INSERT INTO tokens (mint, name, symbol, launched_at, discovery_sources) VALUES ($1,$2,$3,$4,ARRAY['jupiter_trending'])
       ON CONFLICT (mint) DO NOTHING`, [t.id, t.name, t.symbol, t.firstPool?.createdAt ?? t.createdAt ?? null]);
-  }
+  });
   const tokens = await query<TokenRow>(`
     SELECT t.mint, t.name, t.symbol, t.description, t.launched_at,
       (SELECT volume_24h FROM token_snapshots s WHERE s.mint=t.mint ORDER BY taken_at DESC LIMIT 1) AS volume_24h

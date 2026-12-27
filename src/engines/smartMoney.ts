@@ -1,5 +1,6 @@
 import { query } from '../db/pool.js';
 import type { HolderView } from './security.js';
+import { mapLimit } from '../lib/util.js';
 
 /**
  * Smart-money tracking built on verifiable observations:
@@ -13,7 +14,7 @@ export async function recordHolders(mint: string, holders: HolderView[], marketC
   const now = new Date();
   const top = holders.slice(0, 20);
   const owners = new Set(top.map((h) => h.owner));
-  for (const h of top) {
+  await mapLimit(top, 6, async (h) => {
     await query(`INSERT INTO wallet_transactions (wallet, mint, observed_at, kind, pct_supply, market_cap_at, source)
       VALUES ($1,$2,$3,'holding_snapshot',$4,$5,'rugcheck_top_holders')`, [h.owner, mint, now, h.pct, marketCap]);
     const early = (ageHours !== null && ageHours <= 6) || (marketCap !== null && marketCap <= 100_000);
@@ -29,7 +30,7 @@ export async function recordHolders(mint: string, holders: HolderView[], marketC
     await query(`INSERT INTO tracked_wallets (address, insider_flags, classification) VALUES ($1,$2,$3)
       ON CONFLICT (address) DO UPDATE SET insider_flags = tracked_wallets.insider_flags + EXCLUDED.insider_flags, updated_at=now()`,
       [h.owner, h.insider ? 1 : 0, creator && h.owner === creator ? 'DEVELOPER_LINKED' : 'UNCLASSIFIED']);
-  }
+  });
   // Wallets previously holding but no longer in top holders
   await query(`UPDATE wallet_performance SET status='not_in_top_holders', exit_market_cap=COALESCE(exit_market_cap,$3),
       realised_multiple=CASE WHEN entry_market_cap>0 AND realised_multiple IS NULL THEN $3/entry_market_cap ELSE realised_multiple END, updated_at=now()
@@ -64,12 +65,17 @@ export async function reclassifyWallets() {
     LEFT JOIN tracked_wallets tw ON tw.address = wp.wallet
     WHERE tw.source IS DISTINCT FROM 'manual'
     GROUP BY wp.wallet`, [SM_RULES.winMultiple, SM_RULES.lossMultiple]);
+  // One bulk update per 2,000 wallets: one query per wallet took longer than the scan's whole time limit.
   let changed = 0;
-  for (const r of rows) {
-    const cls = classifyWallet({ outcomes: r.outcomes, wins: r.wins, losses: r.losses, early: r.early, insiderFlags: r.insider_flags ?? 0, devLinked: !!(r.dev_linked || r.is_creator) });
-    const res = await query(`UPDATE tracked_wallets SET classification=$2, tokens_observed=$3, winners=$4, losers=$5, early_entries=$6, updated_at=now()
-      WHERE address=$1 AND (classification IS DISTINCT FROM $2 OR tokens_observed IS DISTINCT FROM $3) RETURNING address`,
-      [r.wallet, cls, r.observed, r.wins, r.losses, r.early]);
+  for (let i = 0; i < rows.length; i += 2000) {
+    const part = rows.slice(i, i + 2000);
+    const cls = part.map((r) => classifyWallet({ outcomes: r.outcomes, wins: r.wins, losses: r.losses, early: r.early, insiderFlags: r.insider_flags ?? 0, devLinked: !!(r.dev_linked || r.is_creator) }));
+    const res = await query(`UPDATE tracked_wallets t SET classification=v.cls, tokens_observed=v.observed, winners=v.wins, losers=v.losses,
+        early_entries=v.early, updated_at=now()
+      FROM unnest($1::text[], $2::text[], $3::int[], $4::int[], $5::int[], $6::int[]) AS v(wallet, cls, observed, wins, losses, early)
+      WHERE t.address=v.wallet AND (t.classification, t.tokens_observed, t.winners, t.losers, t.early_entries)
+        IS DISTINCT FROM (v.cls, v.observed, v.wins, v.losses, v.early) RETURNING t.address`,
+      [part.map((r) => r.wallet), cls, part.map((r) => r.observed), part.map((r) => r.wins), part.map((r) => r.losses), part.map((r) => r.early)]);
     changed += res.length;
   }
   return { wallets: rows.length, changed };

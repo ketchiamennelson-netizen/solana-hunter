@@ -9,7 +9,9 @@ MIN_SCORE="${MIN_SCORE:-80}"  # spec v2 §8: only high-confidence alerts (80+)
 # They are still computed for the log line; set LEGACY_CALLS=1 to send them again.
 export LEGACY_CALLS="${LEGACY_CALLS:-0}"
 OUT=alerts-to-send; SENT=sent-alerts.txt; LOG=last-scan.txt
-mkdir -p "$OUT"; touch "$SENT"; rm -f "$OUT"/*.txt
+mkdir -p "$OUT"; touch "$SENT"
+# Messages are recorded as sent when written, so one that failed to send must stay for the next try, not be deleted.
+[ "${CI:-}" = "true" ] || rm -f "$OUT"/*.txt
 
 if [ "${CI:-}" != "true" ]; then   # local chat container: start our own Postgres/Redis
 if [ ! -f /tmp/pgdata/PG_VERSION ]; then
@@ -177,14 +179,14 @@ def short_watch(b, mint, chain='solana'):
     return finish('\n'.join(L), mint, chain)
 FRESH_MIN = int(__import__('os').environ.get('FRESH_MIN', '50'))
 for b in blocks:
-    b = '\n'.join(l for l in b.splitlines() if not l.startswith(('{"level"', 'Outcome tracking:', 'Wallet grading:', 'EVM discovery ', 'Narratives:', 'Discovery:'))).strip()
+    b = '\n'.join(l for l in b.splitlines() if not l.startswith(('{"level"', 'Coin analysis:', 'Outcome tracking:', 'Wallet grading:', 'EVM discovery ', 'Narratives:', 'Discovery:'))).strip()
     cm = re.search(r'^CHAIN: (Base|BNB Chain)', b, re.M)
     chain = {'Base': 'base', 'BNB Chain': 'bsc'}[cm.group(1)] if cm else 'solana'
     fn = lambda prefix, m: f'{prefix}{"" if chain == "solana" else chain + "-"}{m}.txt'
     sc = re.search(r'OPPORTUNITY SCORE: ([\d.]+)/100.*', b); mint = re.search(r'MINT ADDRESS: (\S+)', b)
     tick = re.search(r'TICKER: (.*)', b); sec = re.search(r'SECURITY (?:GATE|CLASSIFICATION): \S+ (\w+)', b)
     verdict = re.search(r'FINAL VERDICT: (.*)', b)
-    if not (sc and mint): continue
+    if not (sc and mint and verdict): continue  # a report cut off by the time limit is never used
     s = round(float(sc.group(1))); rows.append((s, (tick.group(1).strip() if tick else '?') + ('' if chain == 'solana' else f' ({chain})')))
     name = re.search(r'TOKEN NAME: (.*)', b); lt = re.search(r'LAUNCH TIME: \S+ (\d{4}-\d\d-\d\d \d\d:\d\d) UTC \(([\d.]+)h ago\)', b)
     prior = later = leader = None; orig_ok = False; copycat = False
@@ -278,7 +280,11 @@ outc = re.search(r'^Outcome tracking: .*$', text, re.M)
 wg = re.search(r'^Wallet grading: .*proven: (.*)$', text, re.M)
 evm = ' · '.join(f"{c} {n} seen/{a} analysed" for c, n, a in re.findall(r'^EVM discovery (\w+): (\d+) tokens seen, \d+ filtered out, (\d+) candidates', text, re.M)) + \
       ''.join(f" · {c} FAILED" for c in re.findall(r'^EVM discovery (\w+): FAILED', text, re.M))
-print(f"exit={code} | {outc.group(0) if outc else 'Outcome tracking: not run'} | wallets proven: {wg.group(1) if wg else 'not run'} | weather={weather}{f' (held back {held})' if held else ''} | {seen.group(0) if seen else 'Discovery: no output'} | Base/BNB: {evm or 'not run'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | WATCH={watch_new} | EARLY WATCH={early_new} | MOMENTUM={mom_new} | NEW NARRATIVE={fresh_new} | original ideas seen: {', '.join(fresh_best) or 'none'}")
+# Coins fully analysed but bookkeeping (outcomes, wallet grading) unfinished: the scan still counts and messages go out.
+late = ''
+if code != '0' and re.search(r'^Coin analysis: complete$', text, re.M):
+    late, code = f' | bookkeeping unfinished ({code})', '0'
+print(f"exit={code}{late} | {outc.group(0) if outc else 'Outcome tracking: not run'} | wallets proven: {wg.group(1) if wg else 'not run'} | weather={weather}{f' (held back {held})' if held else ''} | {seen.group(0) if seen else 'Discovery: no output'} | Base/BNB: {evm or 'not run'} | analysed={len(rows)} | best: {top} | NEW ALERTS={new} | WATCH={watch_new} | EARLY WATCH={early_new} | MOMENTUM={mom_new} | NEW NARRATIVE={fresh_new} | original ideas seen: {', '.join(fresh_best) or 'none'}")
 PY
 
 if [ "${CI:-}" = "true" ]; then

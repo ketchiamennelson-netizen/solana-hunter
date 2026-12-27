@@ -1,7 +1,7 @@
 import { query } from '../db/pool.js';
 import { safe } from '../lib/http.js';
 import { logger } from '../lib/logger.js';
-import { fmtUsd, fmtPct } from '../lib/util.js';
+import { fmtUsd, fmtPct, mapLimit } from '../lib/util.js';
 import { dexscreener, aggregatePairs, type AggregatedMarket } from '../providers/dexscreener.js';
 import { EVM_CHAINS, geckoterminal, goplus, honeypotIs, gtTokenAddress, type EvmChain, type GtPool } from '../providers/evm.js';
 import { applyFilters } from './discovery.js';
@@ -83,7 +83,7 @@ export async function evmScan(chain: EvmChain, s: Settings, limit: number) {
   const pairs = all.length ? (await safe(() => dexscreener.pairsForTokens(all, chain), `ds pairs ${chain}`)) ?? [] : [];
   const cands: { a: string; m: AggregatedMarket; misses: string[]; priority: number; early: boolean; seenBefore: boolean; netBuyers: number | null; age: number | null }[] = [];
   let filtered = 0;
-  for (const a of all) {
+  await mapLimit(all, 8, async (a) => {
     const m = aggregatePairs(a, pairs, chain);
     const g = gecko.get(a);
     const name = m?.primary.baseToken.name ?? null, symbol = m?.primary.baseToken.symbol ?? null;
@@ -93,7 +93,7 @@ export async function evmScan(chain: EvmChain, s: Settings, limit: number) {
         name=COALESCE(tokens.name, EXCLUDED.name), symbol=COALESCE(tokens.symbol, EXCLUDED.symbol),
         launched_at=COALESCE(tokens.launched_at, EXCLUDED.launched_at), updated_at=now()`,
       [a, chain, name, symbol, launched, sources[a]]);
-    if (!m) continue;  // no DexScreener market: nothing verifiable to analyse yet
+    if (!m) return;  // no DexScreener market: nothing verifiable to analyse yet
     const h1 = g?.attributes.transactions?.h1;
     const netBuyers = h1 && typeof h1.buyers === 'number' && typeof h1.sellers === 'number' ? h1.buyers - h1.sellers : null;
     await query(`INSERT INTO token_snapshots (mint, price_usd, market_cap, fdv, liquidity_usd, volume_5m, volume_1h, volume_24h, buys_1h, sells_1h,
@@ -104,9 +104,9 @@ export async function evmScan(chain: EvmChain, s: Settings, limit: number) {
     const prev = (await query<{ status: string; last_analysed_at: Date | null; latest_score: number | null }>(
       'SELECT status, last_analysed_at, latest_score FROM tokens WHERE mint=$1', [a]))[0];
     const seenBefore = !!prev?.last_analysed_at;
-    if (seenBefore && Date.now() - new Date(prev!.last_analysed_at!).getTime() < 60 * 60_000) continue;
-    if (seenBefore && Number(prev!.latest_score ?? 0) < RECHECK_MIN_SCORE) continue;
-    if (prev && ['rejected', 'dead'].includes(prev.status)) continue;
+    if (seenBefore && Date.now() - new Date(prev!.last_analysed_at!).getTime() < 60 * 60_000) return;
+    if (seenBefore && Number(prev!.latest_score ?? 0) < RECHECK_MIN_SCORE) return;
+    if (prev && ['rejected', 'dead'].includes(prev.status)) return;
     const age = m.pairCreatedAt ? (Date.now() - m.pairCreatedAt) / 3_600_000 : null;
     const fr = applyFilters({ ageMin: age !== null ? age * 60 : null, mcap: m.marketCap, liquidity: m.liquidityUsd, vol1h: m.volume.h1, vol24h: m.volume.h24,
       holderChange1h: null, netBuyers1h: netBuyers, liquidityChange1h: null }, s);
@@ -114,11 +114,11 @@ export async function evmScan(chain: EvmChain, s: Settings, limit: number) {
       filtered++;
       await query(`UPDATE tokens SET status = CASE WHEN status IN ('new','filtered') THEN 'filtered' ELSE status END, status_reason=$2 WHERE mint=$1`,
         [a, fr.hardFail ?? `missed: ${fr.misses.join(', ')}`]);
-      continue;
+      return;
     }
     const priority = Math.log10(1 + (m.volume.h1 ?? 0)) * 10 + Math.min(30, Math.max(0, netBuyers ?? 0)) + (sources[a].length - 1) * 5;
     cands.push({ a, m, misses: fr.misses, priority, early: (m.marketCap ?? Infinity) <= 30_000, seenBefore, netBuyers, age });
-  }
+  });
   cands.sort((x, y) => y.priority - x.priority);
   // Same slot rules as Solana: new coins first, half of them early (≤ $30K), at most 2 re-checks unless slots are spare.
   const rechecks = cands.filter((c) => c.seenBefore).slice(0, Math.min(2, limit));

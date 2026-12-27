@@ -1,7 +1,7 @@
 import { query } from '../db/pool.js';
 import { dexscreener, aggregatePairs } from '../providers/dexscreener.js';
 import { safe } from '../lib/http.js';
-import { median } from '../lib/util.js';
+import { median, mapLimit } from '../lib/util.js';
 import { logger } from '../lib/logger.js';
 
 export const CHECKPOINTS = [
@@ -21,11 +21,20 @@ export function executableReturn(entryLiq: number | null, exitLiq: number | null
 }
 
 /**
+ * True when a checkpoint is due and can still be measured on time. Those rows go first: with thousands of coins being
+ * tracked, taking them in turn reached most coins hours late and their 1h/6h results were recorded as missed.
+ */
+const DUE_NOW = CHECKPOINTS.map((c) => {
+  const s = c.ms / 1000, grace = Math.max(s / 2, 3600);
+  return `(price_${c.col} IS NULL AND recorded_at <= now() - interval '${s} seconds' AND recorded_at > now() - interval '${s + grace} seconds')`;
+}).join(' OR ');
+
+/**
  * Forward-only paper tracking (no look-ahead): prices are sampled when each checkpoint is due.
  * Tokens with no remaining pool or < $500 liquidity are recorded as dead/rugged (−100%), so failures stay in the stats.
  */
 export async function updatePerformance() {
-  const rows = await query<any>(`SELECT * FROM historical_performance WHERE NOT complete AND entry_price > 0 ORDER BY last_checked_at ASC NULLS FIRST LIMIT 300`);
+  const rows = await query<any>(`SELECT * FROM historical_performance WHERE NOT complete AND entry_price > 0 ORDER BY (${DUE_NOW}) DESC, last_checked_at ASC NULLS FIRST LIMIT 600`);
   if (!rows.length) return { updated: 0 };
   // One DexScreener lookup per chain (Solana, Base, BNB Chain). A chain whose lookup failed is skipped this round
   // rather than its coins being marked dead.
@@ -37,10 +46,10 @@ export async function updatePerformance() {
     if (p) pairsByChain.set(chain, p);
   }
   let updated = 0;
-  for (const r of rows) {
+  await mapLimit(rows, 8, async (r) => {
     const chain = r.chain ?? 'solana';
     const pairs = pairsByChain.get(chain);
-    if (!pairs) continue;
+    if (!pairs) return;
     const agg = aggregatePairs(r.mint, pairs, chain);
     const price = agg?.priceUsd ?? null;
     const liq = agg?.liquidityUsd ?? null;  // null on a bonding curve: unknown here, not dead
@@ -75,7 +84,7 @@ export async function updatePerformance() {
     if (last || (dead && elapsed > 7 * 86_400_000)) sets.push('complete=true');
     await query(`UPDATE historical_performance SET ${sets.join(', ')} WHERE mint=$1`, vals);
     updated++;
-  }
+  });
   logger.info({ updated }, 'performance update');
   return { updated };
 }
