@@ -2,9 +2,9 @@
 
 Information only: never a buy or sell instruction, and nothing here trades. Each event is sent once per coin.
 A source that does not answer is UNKNOWN: it never counts as a crash, and never as "still fine".
-Usage: python3 scripts/track.py follow-ups | weekly [--if-due]
+Usage: python3 scripts/track.py follow-ups | weekly [--if-due] | daily-pick [--if-due]
 """
-import datetime as dt, json, os, pathlib, subprocess, sys
+import datetime as dt, json, os, pathlib, re, subprocess, sys, time, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ops
 from ops import sql, send, get_json, fmt_usd
@@ -77,7 +77,7 @@ TEXT = {'up5': '📈 The price is 5x or more what it was when I messaged you.', 
 def register():
     unsent = {f.stem.split('-')[-1] for f in pathlib.Path('alerts-to-send').glob('*.txt')}
     for mint, chain, sym in sql("""SELECT k.mint, t.chain, left(regexp_replace(coalesce(t.symbol,'?'), '[[:cntrl:]]', '', 'g'), 20)
-          FROM (SELECT regexp_replace(key,'^watch:','') mint, min(sent_at) at FROM sent_alert_keys WHERE key NOT LIKE '%:%' OR key LIKE 'watch:%' GROUP BY 1) k
+          FROM (SELECT regexp_replace(key,'^(watch|daily):','') mint, min(sent_at) at FROM sent_alert_keys WHERE key NOT LIKE '%:%' OR key LIKE 'watch:%' OR key LIKE 'daily:%' GROUP BY 1) k
           JOIN tokens t ON t.mint=k.mint LEFT JOIN sent_coins s ON s.mint=k.mint WHERE s.mint IS NULL AND k.at > now() - interval '45 minutes'"""):
         m = market(chain, mint)
         if mint in unsent or not isinstance(m, tuple):
@@ -136,6 +136,89 @@ def follow_ups(paused):
     print(f'follow-ups: {len(rows)} coins tracked, {sent} updates sent')
 
 
+def bigger_original(chain, mint, sym, mcap):
+    """True if an older coin with the same ticker on this chain is bigger (this one is probably a copy); None = UNKNOWN."""
+    try:
+        ps = get_json('https://api.dexscreener.com/latest/dex/search?q=' + urllib.parse.quote(sym)).get('pairs') or []
+    except Exception:
+        return None
+    born = min((p['pairCreatedAt'] for p in ps if (p.get('baseToken') or {}).get('address', '').lower() == mint.lower() and p.get('pairCreatedAt')), default=None)
+    if born is None:
+        return None
+    return any(p.get('chainId') == chain and (p['baseToken'].get('symbol') or '').lower() == sym.lower() and p['baseToken']['address'].lower() != mint.lower()
+               and (p.get('pairCreatedAt') or born) < born and (p.get('marketCap') or 0) > (mcap or 0) for p in ps if p.get('baseToken'))
+
+
+def daily_pick(if_due, paused):
+    """One message a day: the best coin scored in the last 24 hours. Never a security reject, a coin with strong danger
+    signs, one that already ran, or one the user already heard about; re-checked live just before sending."""
+    ensure()
+    now = dt.datetime.now(dt.timezone.utc)
+    if if_due and (paused or (now.hour, now.minute) < (16, 43)   # from about 18:43 South Africa time
+                   or sql("SELECT 1 FROM daily_picks WHERE day=(now() AT TIME ZONE 'UTC')::date")):
+        return
+    # Base/BNB can score at most 38, so scores are compared against each chain's own WATCH bar (50 or 25).
+    rows = sql("""SELECT * FROM (
+            SELECT DISTINCT ON (s.mint) s.mint, t.chain, left(regexp_replace(coalesce(t.symbol,'?'), '[[:cntrl:]]', '', 'g'), 20) sym,
+              left(regexp_replace(coalesce(t.name,'?'), '[[:cntrl:]]', '', 'g'), 40) name, s.total, s.security_classification sec,
+              coalesce(round(extract(epoch FROM now()-t.launched_at)/3600)::text,'') age, coalesce(p.price_usd::text,'') px, coalesce(p.market_cap::text,'') mc,
+              json_build_object('w', r.warnings, 'u', r.unknowns, 'd', s.explanation->'danger'->'signs')::text risks,
+              s.explanation->>'antiFomo' fomo, s.explanation->'danger'->>'high' high
+            FROM opportunity_scores s JOIN tokens t ON t.mint=s.mint
+            LEFT JOIN LATERAL (SELECT price_usd, market_cap FROM token_snapshots z WHERE z.mint=s.mint AND z.taken_at <= s.created_at + interval '1 minute' ORDER BY taken_at DESC LIMIT 1) p ON true
+            LEFT JOIN LATERAL (SELECT warnings, unknowns FROM security_reports z WHERE z.mint=s.mint ORDER BY created_at DESC LIMIT 1) r ON true
+            WHERE s.score_version=2 AND s.created_at > now() - interval '24 hours' ORDER BY s.mint, s.created_at DESC) x
+          WHERE sec <> 'REJECT' AND fomo IS NULL AND high = 'false'
+            AND NOT EXISTS (SELECT 1 FROM sent_alert_keys k WHERE regexp_replace(k.key,'^[a-z]+:','')=x.mint)
+          ORDER BY (sec='PASS') DESC, total / CASE WHEN chain='solana' THEN 50 ELSE 25 END DESC LIMIT 25""")
+    for mint, chain, sym, name, total, sec, age, px, mc, risks, *_ in rows:
+        k = json.loads(risks)
+        n = re.search(r'creator has launched (\d+) tokens', ' '.join((k['w'] or []) + (k['u'] or [])))
+        if n and 50 <= int(n.group(1)) < 5000:
+            continue  # serial launcher, same rule as WATCH messages
+        m = market(chain, mint)
+        if not isinstance(m, tuple) or m[1] is None or m[1] < 3000:
+            continue  # not measurable or hardly tradable now
+        if px and float(px) and m[0] < float(px) * 0.5:
+            continue  # already halved since it was scored
+        if px and float(px) and m[0] > float(px) * 2:
+            continue  # already ran since it was scored
+        danger = dangers(chain, mint)
+        if danger:
+            continue
+        cap = float(mc) * m[0] / float(px) if mc and px and float(px) else None
+        copy = bigger_original(chain, mint, sym, cap)
+        time.sleep(0.3)
+        if copy:
+            continue
+        rl = [f'⚠️ {x}' for x in (k['d'] or []) + (k['w'] or [])] + [f'❔ {x}' for x in k['u'] or []]
+        if danger is None: rl.append('❔ the safety re-check just now did not answer')
+        if copy is None: rl.append('❔ could not check whether it copies an older coin')
+        try:
+            weather = pathlib.Path('market-weather.txt').read_text().strip()
+        except OSError:
+            weather = 'MARKET WEATHER: ❔ UNKNOWN'
+        bar = 'WATCH needs 50, alerts need 80' if chain == 'solana' else f'the most a {CHAIN[chain]} coin can score is 38'
+        send(f'🌅 BEST COIN OF TODAY: {name} ({sym}) — {CHAIN[chain]}\n\n'
+             'Best of today, NOT a buy signal. It is only the highest scorer left after the bad ones were removed. '
+             'In our own results most coins lost most of their value within a day.\n\n'
+             f'Score: {float(total):.0f}/100 ({bar})\n'
+             f'Security: {"no red flags found by these checks (not a guarantee)" if sec == "PASS" else "⚠️ WARNING, see risks"}\n'
+             f'Market cap: {fmt_usd(cap)} now\nLiquidity: {fmt_usd(m[1])} now\nAge: {age + " hours" if age else "UNKNOWN"}\n\n'
+             + ('Risks found:\n' + '\n'.join(rl[:8]) if rl else 'Risks found: none by these checks (not a guarantee)')
+             + f'\n\n{weather}\n\nhttps://dexscreener.com/{chain}/{mint}\nThe address is in the next message.')
+        send(mint)
+        sql("INSERT INTO sent_alert_keys(key) VALUES ('daily:' || :'m') ON CONFLICT DO NOTHING", m=mint)
+        sql("INSERT INTO daily_picks (day, mint) VALUES ((now() AT TIME ZONE 'UTC')::date, :'m') ON CONFLICT DO NOTHING", m=mint)
+        register()
+        print('daily pick sent')
+        return
+    send(f'🌅 BEST COIN OF TODAY: none. Coins that got through the first filters: {len(rows)}, but none was still fit to show when re-checked just now '
+         '(crashed, already ran, a copy, unsafe or not measurable).')
+    sql("INSERT INTO daily_picks (day) VALUES ((now() AT TIME ZONE 'UTC')::date) ON CONFLICT DO NOTHING")
+    print('daily pick: none suitable')
+
+
 def weekly(if_due, paused):
     ensure()
     now = dt.datetime.now(dt.timezone.utc)
@@ -149,18 +232,18 @@ def weekly(if_due, paused):
             extract(epoch FROM now()-k.at)/3600, (s.mint IS NULL)::text,
             coalesce(CASE WHEN s.mint IS NOT NULL THEN s.ret_24h ELSE coalesce(h.ret_24h, CASE WHEN h.rugged AND h.rugged_at < h.recorded_at + interval '26 hours' THEN -100 END) END::text,''),
             coalesce(CASE WHEN s.mint IS NOT NULL THEN s.ret_7d ELSE coalesce(h.ret_7d, CASE WHEN h.rugged AND h.rugged_at < h.recorded_at + interval '7 days' THEN -100 END) END::text,''),
-            coalesce(CASE WHEN s.mint IS NOT NULL THEN s.max_multiple ELSE h.peak_price/NULLIF(h.entry_price,0) END::text,'')
-          FROM (SELECT regexp_replace(key,'^watch:','') mint, min(sent_at) at FROM sent_alert_keys WHERE key NOT LIKE '%:%' OR key LIKE 'watch:%' GROUP BY 1) k
+            coalesce(CASE WHEN s.mint IS NOT NULL THEN s.max_multiple ELSE h.peak_price/NULLIF(h.entry_price,0) END::text,''), k.pick::text
+          FROM (SELECT regexp_replace(key,'^(watch|daily):','') mint, min(sent_at) at, bool_and(key LIKE 'daily:%') pick FROM sent_alert_keys WHERE key NOT LIKE '%:%' OR key LIKE 'watch:%' OR key LIKE 'daily:%' GROUP BY 1) k
           JOIN tokens t ON t.mint=k.mint LEFT JOIN sent_coins s ON s.mint=k.mint LEFT JOIN historical_performance h ON h.mint=k.mint
           WHERE k.at > now() - interval '14 days' ORDER BY k.at DESC""")
     if not rows:
         L.append('• None. No coin passed every check with a high enough score.')
     old = False
-    for mint, chain, sym, day, hours, legacy, r24, r7, peak in rows[:15]:
+    for mint, chain, sym, day, hours, legacy, r24, r7, peak, pick in rows[:15]:
         old |= legacy == 'true'
         d1 = pct(r24) if r24 or float(hours) > 26 else 'too early'
         d7 = pct(r7) if r7 or float(hours) > 174 else 'too early'
-        L += [f'• {sym} ({CHAIN[chain]}, {day}){"*" if legacy == "true" else ""}: after 1 day {d1}, after 7 days {d7}, '
+        L += [f'• {sym} ({CHAIN[chain]}, {day}{", daily pick" if pick == "true" else ""}){"*" if legacy == "true" else ""}: after 1 day {d1}, after 7 days {d7}, '
               f'highest seen {f"{float(peak):.1f}x" if peak else "UNKNOWN"}', f'   {mint}']
     if len(rows) > 15: L.append(f'• …and {len(rows) - 15} more')
     if rows:
@@ -187,5 +270,6 @@ if __name__ == '__main__':
         raise SystemExit('DATABASE_URL not set')
     cmd = sys.argv[1] if len(sys.argv) > 1 else ''
     if cmd == 'follow-ups': follow_ups(ops.PAUSED)
+    elif cmd == 'daily-pick': daily_pick('--if-due' in sys.argv, ops.PAUSED)
     elif cmd == 'weekly': weekly('--if-due' in sys.argv, ops.PAUSED)
     else: raise SystemExit(__doc__)

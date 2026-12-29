@@ -27,6 +27,7 @@ while :; do
        [ "$FAILS" -eq 1 ] && python3 scripts/send-alerts.py --warn "scan failed or produced no summary at $(date -u '+%H:%M UTC'). Check the GitHub Actions log." || true ;;
   esac
   python3 scripts/track.py follow-ups || echo "follow-ups failed"
+  python3 scripts/track.py daily-pick --if-due || echo "daily pick failed"
   python3 scripts/track.py weekly --if-due || echo "weekly scorecard failed"
   python3 scripts/ops.py daily-report --if-due || echo "daily report failed"
   NOW=$(date +%s)

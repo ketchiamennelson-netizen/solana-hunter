@@ -15,3 +15,4 @@ CREATE TABLE IF NOT EXISTS sent_coin_events (
   mint TEXT NOT NULL, event TEXT NOT NULL, sent_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (mint, event)
 );
 CREATE TABLE IF NOT EXISTS weekly_reports (day DATE PRIMARY KEY, sent_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS daily_picks (day DATE PRIMARY KEY, mint TEXT, sent_at TIMESTAMPTZ NOT NULL DEFAULT now()); -- mint NULL = nothing suitable
